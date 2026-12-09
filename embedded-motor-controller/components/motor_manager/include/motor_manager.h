@@ -1,0 +1,42 @@
+//
+// Created by 99sun on 09-12-2026.
+//
+
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    MOTOR_MANAGER_MOTOR_1 = 0,
+    MOTOR_MANAGER_MOTOR_2 = 1,
+    MOTOR_MANAGER_COUNT,
+} motor_manager_id_t;
+
+/**
+ * Initialize both TMC2209 drivers (UART bus, currents, microsteps, backend).
+ * Must be called before motor_manager_apply().
+ */
+esp_err_t motor_manager_init(void);
+
+/**
+ * Apply a signed speed (usteps/s) to one motor.
+ * speed > 0 = CW, speed < 0 = CCW, speed == 0 = stop.
+ *
+ * Single-writer discipline: call this from ONE task only (the jog task).
+ */
+void motor_manager_apply(motor_manager_id_t motor, int32_t speed);
+
+/**
+ * True if the motor is not currently stepping / moving.
+ * Used later by the config service as an apply interlock.
+ */
+bool motor_manager_is_idle(motor_manager_id_t motor);
+
+#ifdef __cplusplus
+}
+#endif

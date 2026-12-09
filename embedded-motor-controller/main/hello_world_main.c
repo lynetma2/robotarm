@@ -21,31 +21,21 @@ static void input_arbitrator_task(void *arg)
     jog_input_state_t final_state = {0};
 
     while (1) {
-        // 1. Read from local hardware
         if (local_hw_provider.read_state(&local_state) != ESP_OK) {
             ESP_LOGE(TAG, "Failed to read local input");
         }
 
-        // 2. Future: Read from Wi-Fi
-        // jog_input_state_t wifi_state = {0};
-        // wifi_provider.read_state(&wifi_state);
-
-        // 3. Apply priority: Physical > Wi-Fi
+        // Priority: Physical > Wi-Fi
         if (local_state.source_active) {
-            // User is physically interacting: HARD OVERRIDE
             final_state = local_state;
         } else {
-            // User is not touching controls: allow Wi-Fi (or idle)
-            // For now, just use local_state (which will be 0/safe)
+            // No physical command yet; Wi-Fi would go here later.
             final_state = local_state;
-
             // Future: final_state = wifi_state;
         }
 
-        // 4. Feed the arbitrated state to the jog controller
-        jog_controller_update(&final_state);
+        jog_controller_post_input(&final_state);
 
-        // Run at the same rate as the jog controller
         vTaskDelay(pdMS_TO_TICKS(1000 / JOG_TASK_RATE_HZ));
     }
 }

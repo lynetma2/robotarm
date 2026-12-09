@@ -4,11 +4,7 @@ idf_component_register(
         INCLUDE_DIRS
             "include"
         REQUIRES
-            app_config
-        PRIV_REQUIRES
+            motor_manager
             rgb_led
-            app_buttons
-            tmc2209
-            pot
-            freertos
+            app_config
 )
