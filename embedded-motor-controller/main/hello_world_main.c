@@ -9,10 +9,9 @@
 #include "jog_controller.h"
 #include "local_input.h"
 #include "app_config.h"
-#include "motor_manager.h"
 #include "config_store_nvs.h"
-#include "motor_config_defaults.h"
 #include "motor_config_service.h"
+#include "config_console.h"
 
 static const char *TAG = "main";
 
@@ -44,28 +43,6 @@ static void input_arbitrator_task(void *arg)
     }
 }
 
-static void state_monitor_task(void *arg)
-{
-    motor_manager_report_t report;
-    while (1) {
-        vTaskDelay(pdMS_TO_TICKS(2000));
-
-        for (int i = 0; i < MOTOR_MANAGER_COUNT; i++) {
-            if (motor_manager_read_state(i, &report) == ESP_OK) {
-                ESP_LOGI("monitor", "Motor %d: Run=%dmA (%s), Stealth=%s (%s), uSteps=%d (%s)",
-                    i,
-                    report.effective.run_current_ma,
-                    (report.verified_fields & TMC_F_RUN_CURRENT) ? "DEVICE" : "SHADOW",
-                    report.effective.stealthchop ? "ON" : "OFF",
-                    (report.verified_fields & TMC_F_STEALTHCHOP) ? "DEVICE" : "SHADOW",
-                    report.effective.microsteps,
-                    (report.shadowed_fields & TMC_F_MICROSTEPS) ? "SHADOW" : "DEFAULT"
-                );
-            }
-        }
-    }
-}
-
 void app_main(void)
 {
     printf("Hello world!\n");
@@ -94,26 +71,24 @@ void app_main(void)
 
     ESP_LOGI(TAG, "Starting motor controller...");
 
-    // 1. Storage
     config_store_t store;
     ESP_ERROR_CHECK(config_store_nvs_init(&store));
 
-    // 2. Inputs + motors (motor_manager hardware comes up with safe defaults)
     ESP_ERROR_CHECK(local_hw_provider.init());
     ESP_ERROR_CHECK(jog_controller_init());
 
-    // 3. Config service: load config, then apply it to the motors
     motor_config_service_deps_t svc_deps = {
         .store = &store,
-        .default_motor_count = 2,   // this bench has two motors
+        .default_motor_count = 2,
     };
     ESP_ERROR_CHECK(motor_config_service_init(&svc_deps));
     ESP_ERROR_CHECK(motor_config_service_apply_boot());
 
-    // 4. Start tasks
     jog_controller_start();
     xTaskCreate(input_arbitrator_task, "arbitrator", 4096, NULL, 5, NULL);
-    xTaskCreate(state_monitor_task, "monitor", 4096, NULL, 3, NULL);
+
+    // Start the serial config console
+    ESP_ERROR_CHECK(config_console_init());
 
     ESP_LOGI(TAG, "System ready.");
 

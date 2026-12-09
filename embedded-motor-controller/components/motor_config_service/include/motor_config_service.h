@@ -39,6 +39,9 @@ esp_err_t motor_config_service_get(motor_config_set_t *out);
 /** Persist the current in-memory config to the store. */
 esp_err_t motor_config_service_commit(void);
 
+/** Reset config to defaults and persist. */
+esp_err_t motor_config_service_reset_defaults(void);
+
 /**
  * Update one motor's TMC settings using a field mask.
  * Validates the result; optionally applies to hardware now and/or persists.

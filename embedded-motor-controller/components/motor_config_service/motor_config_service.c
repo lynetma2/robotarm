@@ -11,6 +11,7 @@
 
 static const char *TAG = "cfg_svc";
 
+static uint8_t s_default_motor_count = 2;
 static motor_config_set_t s_config;
 static const config_store_t *s_store = NULL;
 
@@ -20,6 +21,7 @@ esp_err_t motor_config_service_init(const motor_config_service_deps_t *deps)
         return ESP_ERR_INVALID_ARG;
     }
     s_store = deps->store;
+    s_default_motor_count = deps->default_motor_count;
 
     // Load config from store; fall back to defaults on first boot / corruption.
     esp_err_t err = s_store->load(s_store->ctx, &s_config);
@@ -71,6 +73,13 @@ esp_err_t motor_config_service_commit(void)
         ESP_LOGI(TAG, "Config committed to store (rev %lu).", (unsigned long)s_config.revision);
     }
     return err;
+}
+
+esp_err_t motor_config_service_reset_defaults(void)
+{
+    motor_cfg_defaults_set(&s_config, s_default_motor_count);
+    s_config.revision++;
+    return motor_config_service_commit();
 }
 
 esp_err_t motor_config_service_update_tmc(uint8_t motor_index,
@@ -132,3 +141,4 @@ esp_err_t motor_config_service_update_tmc(uint8_t motor_index,
     }
     return result->status;
 }
+
