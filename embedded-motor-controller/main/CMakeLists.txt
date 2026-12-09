@@ -7,4 +7,5 @@ idf_component_register(SRCS
                             ""
                        REQUIRES
                             jog_controller
+                            local_input
 )

@@ -7,6 +7,30 @@
 #include "esp_system.h"
 #include "esp_log.h"
 #include "jog_controller.h"
+#include "local_input.h"
+
+static const char *TAG = "main_test";
+
+// Temporary spy task to verify local_input works
+static void input_spy_task(void *arg)
+{
+    // 1. Initialize the hardware provider
+    ESP_ERROR_CHECK(local_hw_provider.init());
+
+    jog_input_state_t state = {0};
+
+    while (1) {
+        // 2. Read the state every 200ms
+        if (local_hw_provider.read_state(&state) == ESP_OK) {
+            ESP_LOGI(TAG, "Speed: %5ld | Active: %s | Profile Cmd: %d",
+                     state.target_speed,
+                     state.source_active ? "YES" : "NO ",
+                     state.profile_cmd);
+        }
+        vTaskDelay(pdMS_TO_TICKS(200));
+        state.profile_cmd = INPUT_PROFILE_NONE; // Reset cycle command after logging
+    }
+}
 
 void app_main(void)
 {
@@ -34,11 +58,16 @@ void app_main(void)
            (chip_info.features & CHIP_FEATURE_EMB_FLASH) ? "embedded" : "external");
     printf("Minimum free heap size: %" PRIu32 " bytes\n", esp_get_minimum_free_heap_size());
 
-    printf("Doing motor jog now\n");
+    ESP_LOGI(TAG, "Starting Input Spy Test...");
 
-    // Initialize and start the application
-    ESP_ERROR_CHECK(jog_controller_init());
-    jog_controller_start();
+    // Start the spy task
+    xTaskCreate(input_spy_task, "input_spy", 4096, NULL, 5, NULL);
+
+    //printf("Doing motor jog now\n");
+
+    // Initialize and start the application, commented out while testing...
+    // ESP_ERROR_CHECK(jog_controller_init());
+    // jog_controller_start();
 
     // Main thread can just idle or handle WiFi/OTA later
     while (1) {
