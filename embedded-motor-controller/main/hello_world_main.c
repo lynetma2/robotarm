@@ -12,6 +12,8 @@
 #include "config_store_nvs.h"
 #include "motor_config_service.h"
 #include "config_console.h"
+#include "wifi_ap.h"
+#include "config_ws.h"
 
 static const char *TAG = "main";
 
@@ -83,6 +85,8 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(motor_config_service_init(&svc_deps));
     ESP_ERROR_CHECK(motor_config_service_apply_boot());
+    ESP_ERROR_CHECK(wifi_ap_init());
+    ESP_ERROR_CHECK(config_ws_init());
 
     jog_controller_start();
     xTaskCreate(input_arbitrator_task, "arbitrator", 4096, NULL, 5, NULL);

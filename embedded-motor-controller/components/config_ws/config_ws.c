@@ -1,0 +1,297 @@
+//
+// Created by 99sun on 09-12-2026.
+//
+
+#include "config_ws.h"
+#include "esp_http_server.h"
+#include "cJSON.h"
+#include "esp_log.h"
+#include "motor_config_service.h"
+#include "motor_manager.h"
+#include "motor_config_types.h"
+#include <string.h>
+#include <stdlib.h>
+
+static const char *TAG = "config_ws";
+
+extern const uint8_t index_html_start[] asm("_binary_index_html_start");
+
+static esp_err_t index_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html");
+    return httpd_resp_send(req, (const char *)index_html_start, HTTPD_RESP_USE_STRLEN);
+}
+
+// ---------- JSON helpers ----------
+static cJSON *tmc_to_json(const tmc_settings_t *t)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "run_current_ma", t->run_current_ma);
+    cJSON_AddNumberToObject(o, "hold_current_ma", t->hold_current_ma);
+    cJSON_AddNumberToObject(o, "hold_delay", t->hold_delay);
+    cJSON_AddNumberToObject(o, "microsteps", t->microsteps);
+    cJSON_AddBoolToObject(o, "stealthchop", t->stealthchop);
+    cJSON_AddNumberToObject(o, "tpwmthrs", t->tpwmthrs);
+    cJSON_AddBoolToObject(o, "dir_invert", t->dir_invert);
+    return o;
+}
+
+static cJSON *limits_to_json(const motion_limits_t *l)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "max_speed_usteps_s", l->max_speed_usteps_s);
+    cJSON_AddNumberToObject(o, "accel_usteps_s2", l->accel_usteps_s2);
+    return o;
+}
+
+static cJSON *pins_to_json(const motor_pins_t *p)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "uart_port", p->uart_port);
+    cJSON_AddNumberToObject(o, "tx_gpio", p->tx_gpio);
+    cJSON_AddNumberToObject(o, "rx_gpio", p->rx_gpio);
+    cJSON_AddNumberToObject(o, "en_gpio", p->en_gpio);
+    cJSON_AddNumberToObject(o, "step_gpio", p->step_gpio);
+    cJSON_AddNumberToObject(o, "dir_gpio", p->dir_gpio);
+    cJSON_AddNumberToObject(o, "baud_rate", p->baud_rate);
+    cJSON_AddNumberToObject(o, "node_address", p->node_address);
+    cJSON_AddNumberToObject(o, "r_sense_mohm", p->r_sense_mohm);
+    cJSON_AddNumberToObject(o, "backend", p->backend);
+    return o;
+}
+
+static cJSON *config_to_json(const motor_config_set_t *cfg)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "schema_version", cfg->schema_version);
+    cJSON_AddNumberToObject(o, "revision", cfg->revision);
+    cJSON_AddNumberToObject(o, "count", cfg->count);
+    cJSON *arr = cJSON_CreateArray();
+    for (uint8_t i = 0; i < cfg->count; i++) {
+        cJSON *m = cJSON_CreateObject();
+        cJSON_AddNumberToObject(m, "index", i);
+        cJSON_AddItemToObject(m, "tmc", tmc_to_json(&cfg->motor[i].tmc));
+        cJSON_AddItemToObject(m, "limits", limits_to_json(&cfg->motor[i].limits));
+        cJSON_AddItemToObject(m, "pins", pins_to_json(&cfg->motor[i].pins));
+        cJSON_AddItemToArray(arr, m);
+    }
+    cJSON_AddItemToObject(o, "motors", arr);
+    return o;
+}
+
+static cJSON *state_to_json(const motor_manager_report_t *r)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddItemToObject(o, "effective", tmc_to_json(&r->effective));
+    cJSON_AddNumberToObject(o, "verified_fields", r->verified_fields);
+    cJSON_AddNumberToObject(o, "shadowed_fields", r->shadowed_fields);
+    return o;
+}
+
+static void send_json(httpd_req_t *req, cJSON *json)
+{
+    char *str = cJSON_PrintUnformatted(json);
+    if (str) {
+        httpd_ws_frame_t frame = {
+            .final = true,
+            .type = HTTPD_WS_TYPE_TEXT,
+            .payload = (uint8_t *)str,
+            .len = strlen(str),
+        };
+        httpd_ws_send_frame(req, &frame);
+        free(str);
+    }
+    cJSON_Delete(json);
+}
+
+static void send_error(httpd_req_t *req, int id, const char *err)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "id", id);
+    cJSON_AddBoolToObject(o, "ok", false);
+    cJSON_AddStringToObject(o, "error", err);
+    send_json(req, o);
+}
+
+// ---------- command dispatch ----------
+static void handle_message(httpd_req_t *req, const char *msg)
+{
+    cJSON *root = cJSON_Parse(msg);
+    if (!root) { send_error(req, 0, "invalid_json"); return; }
+
+    cJSON *jid = cJSON_GetObjectItem(root, "id");
+    int id = cJSON_IsNumber(jid) ? jid->valueint : 0;
+    cJSON *jcmd = cJSON_GetObjectItem(root, "cmd");
+    const char *cmd = cJSON_IsString(jcmd) ? jcmd->valuestring : NULL;
+    if (!cmd) { send_error(req, id, "missing_cmd"); cJSON_Delete(root); return; }
+
+    cJSON *resp = cJSON_CreateObject();
+    cJSON_AddNumberToObject(resp, "id", id);
+
+    if (strcmp(cmd, "get_config") == 0) {
+        motor_config_set_t cfg;
+        esp_err_t err = motor_config_service_get(&cfg);
+        cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+        if (err == ESP_OK) cJSON_AddItemToObject(resp, "config", config_to_json(&cfg));
+        else cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+
+    } else if (strcmp(cmd, "get_state") == 0) {
+        cJSON *jm = cJSON_GetObjectItem(root, "motor");
+        int motor = cJSON_IsNumber(jm) ? jm->valueint : -1;
+        motor_manager_report_t report;
+        esp_err_t err = motor_manager_read_state((motor_manager_id_t)motor, &report);
+        cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+        if (err == ESP_OK) cJSON_AddItemToObject(resp, "state", state_to_json(&report));
+        else cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+
+    } else if (strcmp(cmd, "update_tmc") == 0) {
+        cJSON *jm = cJSON_GetObjectItem(root, "motor");
+        int motor = cJSON_IsNumber(jm) ? jm->valueint : -1;
+        cJSON *fields = cJSON_GetObjectItem(root, "fields");
+        if (motor < 0 || !cJSON_IsObject(fields)) {
+            cJSON_AddBoolToObject(resp, "ok", false);
+            cJSON_AddStringToObject(resp, "error", "bad_args");
+        } else {
+            tmc_settings_t values = {0};
+            uint32_t mask = 0;
+            cJSON *it;
+            if ((it = cJSON_GetObjectItem(fields, "run_current_ma")) && cJSON_IsNumber(it)) {
+                values.run_current_ma = (uint16_t)it->valueint; mask |= TMC_F_RUN_CURRENT;
+            }
+            if ((it = cJSON_GetObjectItem(fields, "hold_current_ma")) && cJSON_IsNumber(it)) {
+                values.hold_current_ma = (uint16_t)it->valueint; mask |= TMC_F_HOLD_CURRENT;
+            }
+            if ((it = cJSON_GetObjectItem(fields, "hold_delay")) && cJSON_IsNumber(it)) {
+                values.hold_delay = (uint8_t)it->valueint; mask |= TMC_F_HOLD_DELAY;
+            }
+            if ((it = cJSON_GetObjectItem(fields, "microsteps")) && cJSON_IsNumber(it)) {
+                values.microsteps = (uint16_t)it->valueint; mask |= TMC_F_MICROSTEPS;
+            }
+            if ((it = cJSON_GetObjectItem(fields, "tpwmthrs")) && cJSON_IsNumber(it)) {
+                values.tpwmthrs = (uint32_t)it->valueint; mask |= TMC_F_TPWMTHRS;
+            }
+            if ((it = cJSON_GetObjectItem(fields, "stealthchop")) && cJSON_IsBool(it)) {
+                values.stealthchop = cJSON_IsTrue(it); mask |= TMC_F_STEALTHCHOP;
+            }
+            if ((it = cJSON_GetObjectItem(fields, "dir_invert")) && cJSON_IsBool(it)) {
+                values.dir_invert = cJSON_IsTrue(it); mask |= TMC_F_DIR_INVERT;
+            }
+
+            if (mask == 0) {
+                cJSON_AddBoolToObject(resp, "ok", false);
+                cJSON_AddStringToObject(resp, "error", "no_fields");
+            } else {
+                bool apply_now = true, persist = true;
+                cJSON *jan = cJSON_GetObjectItem(root, "apply_now");
+                if (cJSON_IsBool(jan)) apply_now = cJSON_IsTrue(jan);
+                cJSON *jp = cJSON_GetObjectItem(root, "persist");
+                if (cJSON_IsBool(jp)) persist = cJSON_IsTrue(jp);
+
+                config_update_result_t result;
+                esp_err_t err = motor_config_service_update_tmc(
+                    (uint8_t)motor, mask, &values, apply_now, persist, &result);
+                cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+                if (err == ESP_OK) {
+                    cJSON_AddNumberToObject(resp, "new_revision", result.new_revision);
+                } else {
+                    cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+                    cJSON_AddNumberToObject(resp, "rejected_fields", result.rejected_fields);
+                }
+            }
+        }
+
+    } else if (strcmp(cmd, "commit") == 0) {
+        esp_err_t err = motor_config_service_commit();
+        cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+        if (err != ESP_OK) cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+
+    } else if (strcmp(cmd, "reset") == 0) {
+        esp_err_t err = motor_config_service_reset_defaults();
+        cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+        if (err != ESP_OK) cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+
+    } else {
+        cJSON_AddBoolToObject(resp, "ok", false);
+        cJSON_AddStringToObject(resp, "error", "unknown_cmd");
+    }
+
+    send_json(req, resp);
+    cJSON_Delete(root);
+}
+
+// ---------- WebSocket handler ----------
+static esp_err_t ws_on_connect(httpd_req_t *req)
+{
+    ESP_LOGI(TAG, "WebSocket client connected");
+    return ESP_OK;
+}
+
+static esp_err_t ws_handler(httpd_req_t *req)
+{
+    // v6.0.1+: called only for data frames, not the handshake.
+    httpd_ws_frame_t frame = {0};
+    frame.type = HTTPD_WS_TYPE_TEXT;
+    esp_err_t ret = httpd_ws_recv_frame(req, &frame, 0);
+    if (ret != ESP_OK) return ret;
+    if (frame.len == 0) return ESP_OK;
+    if (frame.len > 2048) return ESP_ERR_INVALID_SIZE;
+
+    char *buf = calloc(1, frame.len + 1);
+    if (!buf) return ESP_ERR_NO_MEM;
+    frame.payload = (uint8_t *)buf;
+
+    ret = httpd_ws_recv_frame(req, &frame, frame.len);
+    if (ret == ESP_OK) {
+        buf[frame.len] = '\0';
+        handle_message(req, buf);
+    }
+    free(buf);
+    return ret;
+}
+
+esp_err_t config_ws_init(void)
+{
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.server_port = 80;
+    config.stack_size = 8192;
+    config.max_uri_handlers = 8;
+
+    httpd_handle_t server = NULL;
+    esp_err_t err = httpd_start(&server, &config);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to start HTTP server: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    // Serve the embedded web UI at GET /
+    httpd_uri_t index_uri = {
+        .uri = "/",
+        .method = HTTP_GET,
+        .handler = index_handler,
+        .user_ctx = NULL,
+    };
+    err = httpd_register_uri_handler(server, &index_uri);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to register index handler: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    // WebSocket config endpoint at GET /ws
+    httpd_uri_t ws_uri = {
+        .uri = "/ws",
+        .method = HTTP_GET,
+        .handler = ws_handler,
+        .user_ctx = NULL,
+        .is_websocket = true,
+        .handle_ws_control_frames = false,
+        .ws_post_handshake_cb = ws_on_connect,
+    };
+    err = httpd_register_uri_handler(server, &ws_uri);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to register WS handler: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    ESP_LOGI(TAG, "Config server ready: http://192.168.4.1/  ws://192.168.4.1/ws");
+    return ESP_OK;
+}

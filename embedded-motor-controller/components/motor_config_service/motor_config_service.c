@@ -79,7 +79,9 @@ esp_err_t motor_config_service_reset_defaults(void)
 {
     motor_cfg_defaults_set(&s_config, s_default_motor_count);
     s_config.revision++;
-    return motor_config_service_commit();
+    esp_err_t err = motor_config_service_commit();
+    if (err != ESP_OK) return err;
+    return motor_config_service_apply_boot();
 }
 
 esp_err_t motor_config_service_update_tmc(uint8_t motor_index,

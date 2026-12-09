@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Motor Bench Config</title>
+    <style>
+        body { font-family: sans-serif; margin: 12px; }
+        button { margin: 4px 4px 4px 0; padding: 8px 12px; }
+        input { width: 90px; padding: 6px; margin: 2px; }
+        #log { background:#111; color:#0f0; padding:10px; height:300px;
+            overflow:auto; white-space:pre-wrap; font-family:monospace; }
+        .row { margin: 8px 0; }
+        #status { font-weight: bold; }
+    </style>
+</head>
+<body>
+<h2>Motor Bench Config</h2>
+<div>Status: <span id="status">connecting…</span></div>
+
+<div class="row">
+    <button onclick="send({cmd:'get_config'})">Get Config</button>
+    <button onclick="send({cmd:'get_state', motor:0})">State 0</button>
+    <button onclick="send({cmd:'get_state', motor:1})">State 1</button>
+    <button onclick="send({cmd:'reset'})">Reset</button>
+</div>
+
+<div class="row">
+    Motor <input id="motor" type="number" value="0" min="0" max="1">
+    Run mA <input id="run" type="number" value="800">
+    <button onclick="setRun()">Set Run Current</button>
+</div>
+<div class="row">
+    Microsteps <input id="usteps" type="number" value="16">
+    <button onclick="setUsteps()">Set Microsteps</button>
+</div>
+
+<pre id="log"></pre>
+
+<script>
+    let ws, id = 0;
+    const logEl = document.getElementById('log');
+    const statusEl = document.getElementById('status');
+    function log(s){ logEl.textContent += s + "\n"; logEl.scrollTop = logEl.scrollHeight; }
+
+    function connect(){
+        ws = new WebSocket("ws://" + location.host + "/ws");
+        ws.onopen    = () => { statusEl.textContent = "connected"; log("connected"); };
+        ws.onclose   = () => { statusEl.textContent = "disconnected"; setTimeout(connect, 1500); };
+        ws.onerror   = () => { statusEl.textContent = "error"; };
+        ws.onmessage = (e) => log("<< " + e.data);
+    }
+    function send(obj){
+        obj.id = ++id;
+        const s = JSON.stringify(obj);
+        if (ws && ws.readyState === 1){ ws.send(s); log(">> " + s); }
+        else log("not connected");
+    }
+    function setRun(){
+        send({cmd:'update_tmc', motor:+document.getElementById('motor').value,
+            fields:{run_current_ma:+document.getElementById('run').value},
+            apply_now:true, persist:true});
+    }
+    function setUsteps(){
+        send({cmd:'update_tmc', motor:+document.getElementById('motor').value,
+            fields:{microsteps:+document.getElementById('usteps').value},
+            apply_now:true, persist:true});
+    }
+    connect();
+</script>
+</body>
+</html>

@@ -13,4 +13,6 @@ idf_component_register(SRCS
                             config_store_nvs
                             motor_config_service
                             config_console
+                            wifi_ap
+                            config_ws
 )

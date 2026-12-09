@@ -64,6 +64,14 @@ typedef enum {
 #define JOG_ACCEL             100000    // usteps/s^2
 #define JOG_TASK_RATE_HZ      100
 
+// ============================================================
+// WiFi SoftAP
+// ============================================================
+#define HW_WIFI_AP_SSID       "MotorBench"
+#define HW_WIFI_AP_PASSWORD   "motorbench123"   // >= 8 chars for WPA2
+#define HW_WIFI_AP_CHANNEL    6
+#define HW_WIFI_AP_MAX_CONN   4
+
 #ifdef __cplusplus
 }
 #endif
