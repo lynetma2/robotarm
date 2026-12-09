@@ -9,4 +9,5 @@ idf_component_register(SRCS
                             jog_controller
                             local_input
                             app_config
+                            motor_config
 )

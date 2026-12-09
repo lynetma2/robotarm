@@ -1,0 +1,36 @@
+//
+// Created by 99sun on 09-12-2026.
+//
+
+#include <string.h>
+#include "motor_config_defaults.h"
+
+void motor_cfg_defaults_motor(motor_config_t *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->tmc = (tmc_settings_t){
+        .run_current_ma = 800, .hold_current_ma = 400, .hold_delay = 6,
+        .microsteps = 16, .stealthchop = false, .tpwmthrs = 0, .dir_invert = false,
+    };
+    out->limits = (motion_limits_t){ .max_speed_usteps_s = 16000, .accel_usteps_s2 = 8000 };
+
+    motor_pins_t *p = &out->pins;
+    p->uart_port = MOTOR_GPIO_UNSET;
+    p->tx_gpio = p->rx_gpio = p->en_gpio = p->step_gpio = p->dir_gpio = MOTOR_GPIO_UNSET;
+    p->baud_rate = 115200;
+    p->node_address = 0;
+    p->r_sense_mohm = 110;
+    p->backend = MOTION_BACKEND_STEPDIR;
+}
+
+motor_cfg_status_t motor_cfg_defaults_set(motor_config_set_t *out, uint8_t count)
+{
+    if (!out || count == 0 || count > MOTOR_CONFIG_MAX_MOTORS) return MOTOR_CFG_ERR_ARG;
+    memset(out, 0, sizeof(*out));
+    out->schema_version = MOTOR_CONFIG_SCHEMA_VERSION;
+    out->revision = 0;
+    out->count = count;
+    for (uint8_t i = 0; i < count; i++) motor_cfg_defaults_motor(&out->motor[i]);
+    return MOTOR_CFG_OK;
+}
