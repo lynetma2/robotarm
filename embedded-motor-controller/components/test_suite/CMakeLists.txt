@@ -1,0 +1,13 @@
+idf_component_register(SRCS
+            "motor_tests.c"
+            "led_tests.c"
+        INCLUDE_DIRS
+            "include"
+        PRIV_REQUIRES
+            app_config
+            rgb_led
+            app_buttons
+            tmc2209
+            pot
+            freertos
+)

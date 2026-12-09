@@ -1,0 +1,14 @@
+idf_component_register(
+        SRCS
+            "jog_controller.c"
+        INCLUDE_DIRS
+            "include"
+        REQUIRES
+            app_config
+        PRIV_REQUIRES
+            rgb_led
+            app_buttons
+            tmc2209
+            pot
+            freertos
+)

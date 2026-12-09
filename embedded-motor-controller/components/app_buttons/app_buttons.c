@@ -2,13 +2,10 @@
 #include "esp_log.h"
 #include "iot_button.h"
 #include "button_gpio.h"
-#include "app_buttons.h"
+#include "include/app_buttons.h"
+#include "app_config.h"
 
 static const char *TAG = "app_buttons";
-
-#define BTN_1_GPIO 10
-#define BTN_2_GPIO 11
-#define BTN_3_GPIO 12
 
 static button_handle_t s_buttons[APP_BTN_COUNT];
 
@@ -31,7 +28,7 @@ static void log_long(void *arg, void *d)       { ESP_LOGI(TAG, "%s: long press",
 
 esp_err_t app_buttons_init(void)
 {
-    static const int gpios[APP_BTN_COUNT] = { BTN_1_GPIO, BTN_2_GPIO, BTN_3_GPIO };
+    static const int gpios[APP_BTN_COUNT] = { HW_BTN1_GPIO, HW_BTN2_GPIO, HW_BTN3_GPIO };
 
     // In v4.x, the generic config is usually empty for GPIO buttons
     const button_config_t btn_cfg = {0};
@@ -63,7 +60,7 @@ esp_err_t app_buttons_init(void)
         iot_button_register_cb(btn, BUTTON_LONG_PRESS_START, NULL, log_long,       id);
     }
 
-    ESP_LOGI(TAG, "Buttons initialized (GPIO %d, %d, %d)", BTN_1_GPIO, BTN_2_GPIO, BTN_3_GPIO);
+    ESP_LOGI(TAG, "Buttons initialized (GPIO %d, %d, %d)", HW_BTN1_GPIO, HW_BTN2_GPIO, HW_BTN3_GPIO);
     return ESP_OK;
 }
 
