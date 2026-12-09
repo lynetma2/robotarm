@@ -32,32 +32,38 @@ static const char *TAG = "tmc2209_dev";
  * @param out_high_vsense Pointer to store whether VSENSE should be 1
  * @return The 5-bit IRUN value (0-31)
  */
-static uint8_t calculate_irun(uint32_t current_ma, uint16_t r_sense_mohm, bool *out_high_vsense)
+static bool choose_vsense(uint32_t current_ma, uint16_t r_sense_mohm)
 {
-    // 1. Setup variables
-    float current_a = (float)current_ma / 1000.0f;
+    float r_total = ((float)r_sense_mohm / 1000.0f) + 0.02f;
+    float cs_low  = (32.0f * 1.414213f * ((float)current_ma / 1000.0f) * r_total) / 0.325f - 1.0f;
+    return cs_low < 16.0f;   // high sensitivity gives better resolution at low currents
+}
+
+static uint8_t current_to_cs(uint32_t current_ma, uint16_t r_sense_mohm, bool vsense)
+{
+    float v_fs    = vsense ? 0.180f : 0.325f;
+    float r_total = ((float)r_sense_mohm / 1000.0f) + 0.02f;
+    float cs = (32.0f * 1.414213f * ((float)current_ma / 1000.0f) * r_total) / v_fs - 1.0f;
+
+    cs = roundf(cs);
+    if (cs > 31.0f) cs = 31.0f;
+    if (cs < 0.0f)  cs = 0.0f;
+    return (uint8_t)cs;
+}
+
+/**
+ * @brief Inverse of calculate_irun(): converts a 5-bit current scale (CS)
+ *        back to RMS milliamps.
+ *
+ * I_rms = (CS + 1) / 32 * V_FS / (R_sense + R_internal) / sqrt(2)
+ */
+static uint32_t cs_to_current_ma(uint8_t cs, uint16_t r_sense_mohm, bool high_vsense)
+{
+    float v_fs    = high_vsense ? 0.180f : 0.325f;
     float r_total = ((float)r_sense_mohm / 1000.0f) + 0.02f;
 
-    // 2. Calculate using the default LOW sensitivity range (0.325V)
-    float cs = (32.0f * 1.414213f * current_a * r_total) / 0.325f - 1.0f;
-
-    // 3. Check the threshold
-    if (cs < 16.0f) {
-        // The current is low enough that we can switch to HIGH sensitivity
-        // to get better resolution.
-        *out_high_vsense = true;
-        cs = (32.0f * 1.414213f * current_a * r_total) / 0.180f - 1.0f;
-    } else {
-        // The current is high enough that we must stay on LOW sensitivity
-        // to avoid overflowing the 5-bit register.
-        *out_high_vsense = false;
-    }
-
-    // 4. Clamp to valid 5-bit range (0 to 31)
-    if (cs > 31.0f) cs = 31.0f;
-    if (cs < 0.0f) cs = 0.0f;
-
-    return (uint8_t)cs;
+    float current_a = ((float)(cs + 1) / 32.0f) * (v_fs / r_total) / 1.414213f;
+    return (uint32_t)(current_a * 1000.0f + 0.5f);
 }
 
 /**
@@ -167,6 +173,13 @@ esp_err_t tmc2209_init(tmc2209_dev_t *dev, const tmc2209_config_t *config)
         return err;
     }
 
+    if (xSemaphoreTake(dev->mutex, portMAX_DELAY) == pdTRUE) {
+        tmc2209_fieldWrite(dev->ic_id, TMC2209_PDN_DISABLE_FIELD, 1);       // UART mode
+        tmc2209_fieldWrite(dev->ic_id, TMC2209_MSTEP_REG_SELECT_FIELD, 1);  // use MRES, not MS1/MS2 pins
+        tmc2209_fieldWrite(dev->ic_id, TMC2209_I_SCALE_ANALOG_FIELD, 0);    // internal reference, matches your 0.325/0.18 V_FS
+        xSemaphoreGive(dev->mutex);
+    }
+
     ESP_LOGI(TAG, "Initialized TMC2209 (icID=%u, node_addr=%u, uart=%d)",
              dev->ic_id, dev->node_address, dev->uart_port);
 
@@ -238,8 +251,8 @@ esp_err_t tmc2209_set_run_current(tmc2209_dev_t *dev, uint32_t current_ma)
     }
 
     // 1. Calculate the 5-bit register value and the VSENSE mode
-    bool high_vsense = false;
-    uint8_t irun_val = calculate_irun(current_ma, dev->r_sense_mohm, &high_vsense);
+    bool high_vsense = choose_vsense(current_ma, dev->r_sense_mohm);
+    uint8_t irun_val = current_to_cs(current_ma, dev->r_sense_mohm, high_vsense);
 
     // 2. Lock the mutex (prevents other tasks from interrupting our UART transactions)
     if (xSemaphoreTake(dev->mutex, portMAX_DELAY) != pdTRUE) {
@@ -269,10 +282,7 @@ esp_err_t tmc2209_set_hold_current(tmc2209_dev_t *dev, uint32_t current_ma)
         return ESP_ERR_INVALID_STATE;
     }
 
-    // The math for hold current is exactly the same as run current,
-    // we just write to the IHOLD field instead of IRUN.
-    bool high_vsense = false;
-    uint8_t ihold_val = calculate_irun(current_ma, dev->r_sense_mohm, &high_vsense);
+
 
     if (xSemaphoreTake(dev->mutex, portMAX_DELAY) != pdTRUE) {
         ESP_LOGE(TAG, "Failed to acquire mutex for set_hold_current");
@@ -284,7 +294,9 @@ esp_err_t tmc2209_set_hold_current(tmc2209_dev_t *dev, uint32_t current_ma)
     // the hardware can only be in one vsense state at a time.
     // In practice, hold current is usually a fraction of run current, so run current dictates vsense.
     // For safety, we won't touch vsense here, we just update the IHOLD field.
-
+    // inside the mutex:
+    bool vsense = tmc2209_fieldRead(dev->ic_id, TMC2209_VSENSE_FIELD) != 0;
+    uint8_t ihold_val = current_to_cs(current_ma, dev->r_sense_mohm, vsense);
     tmc2209_fieldWrite(dev->ic_id, TMC2209_IHOLD_FIELD, ihold_val);
 
     xSemaphoreGive(dev->mutex);
@@ -292,6 +304,47 @@ esp_err_t tmc2209_set_hold_current(tmc2209_dev_t *dev, uint32_t current_ma)
     ESP_LOGI(TAG, "Set hold current to %lu mA (IHOLD=%u)",
              (unsigned long)current_ma, ihold_val);
 
+    return ESP_OK;
+}
+
+esp_err_t tmc2209_get_run_current(tmc2209_dev_t *dev, uint32_t *current_ma)
+{
+    if (dev == NULL || current_ma == NULL || dev->mutex == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (xSemaphoreTake(dev->mutex, portMAX_DELAY) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    // IHOLD_IRUN is write-only on the TMC2209, so this is served from the
+    // vendor library's shadow cache. VSENSE (CHOPCONF) is a real read.
+    uint32_t irun   = tmc2209_fieldRead(dev->ic_id, TMC2209_IRUN_FIELD);
+    uint32_t vsense = tmc2209_fieldRead(dev->ic_id, TMC2209_VSENSE_FIELD);
+
+    xSemaphoreGive(dev->mutex);
+
+    *current_ma = cs_to_current_ma((uint8_t)irun, dev->r_sense_mohm, vsense != 0);
+    return ESP_OK;
+}
+
+esp_err_t tmc2209_get_actual_current(tmc2209_dev_t *dev, uint32_t *current_ma)
+{
+    if (dev == NULL || current_ma == NULL || dev->mutex == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (xSemaphoreTake(dev->mutex, portMAX_DELAY) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    uint32_t drv_status = tmc2209_readRegister(dev->ic_id, TMC2209_DRV_STATUS);
+    uint32_t vsense     = tmc2209_fieldRead(dev->ic_id, TMC2209_VSENSE_FIELD);
+
+    xSemaphoreGive(dev->mutex);
+
+    uint8_t cs_actual = (drv_status >> 16) & 0x1F;   // CS_ACTUAL = bits 20..16
+    *current_ma = cs_to_current_ma(cs_actual, dev->r_sense_mohm, vsense != 0);
     return ESP_OK;
 }
 
@@ -407,7 +460,7 @@ esp_err_t tmc2209_set_stallguard_enabled(tmc2209_dev_t *dev, bool enabled)
     return ESP_OK;
 }
 
-esp_err_t tmc2209_set_stallguard_threshold(tmc2209_dev_t *dev, int8_t threshold)
+esp_err_t tmc2209_set_stallguard_threshold(tmc2209_dev_t *dev, uint8_t threshold)
 {
     if (dev == NULL || dev->mutex == NULL) {
         return ESP_ERR_INVALID_STATE;
@@ -417,16 +470,12 @@ esp_err_t tmc2209_set_stallguard_threshold(tmc2209_dev_t *dev, int8_t threshold)
         return ESP_ERR_TIMEOUT;
     }
 
-    // SGTHRS is an 8-bit register (0-255).
-    // We cast the int8_t to uint8_t to handle the full range.
-    uint8_t sgthrs_val = (uint8_t)threshold;
-
-    tmc2209_writeRegister(dev->ic_id, TMC2209_SGTHRS, sgthrs_val);
+    tmc2209_writeRegister(dev->ic_id, TMC2209_SGTHRS, threshold);
 
     xSemaphoreGive(dev->mutex);
 
     ESP_LOGI(TAG, "Set StallGuard threshold to %d (register value: %u)",
-             threshold, sgthrs_val);
+             threshold, threshold);
     return ESP_OK;
 }
 
@@ -523,9 +572,9 @@ esp_err_t tmc2209_start_internal_motion(tmc2209_dev_t *dev)
     // Write the stored velocity to VACTUAL.
     tmc2209_writeRegister(dev->ic_id, TMC2209_VACTUAL, (uint32_t)dev->internal_velocity);
 
-    xSemaphoreGive(dev->mutex);
-
     dev->internal_running = true;
+
+    xSemaphoreGive(dev->mutex);
 
     ESP_LOGI(TAG, "Internal motion started (velocity=%ld)", (long)dev->internal_velocity);
     return ESP_OK;
@@ -544,9 +593,9 @@ esp_err_t tmc2209_stop_internal_motion(tmc2209_dev_t *dev)
     // Write 0 to VACTUAL to stop the internal pulse generator
     tmc2209_writeRegister(dev->ic_id, TMC2209_VACTUAL, 0);
 
-    xSemaphoreGive(dev->mutex);
-
     dev->internal_running = false;
+
+    xSemaphoreGive(dev->mutex);
 
     ESP_LOGI(TAG, "Internal motion stopped");
     return ESP_OK;
@@ -566,16 +615,21 @@ esp_err_t tmc2209_enable_step_dir(tmc2209_dev_t *dev)
         return ESP_ERR_TIMEOUT;
     }
 
-    // 1. Stop internal motion (ensure VACTUAL is 0)
+    // 1. Hand control of the motor back to the STEP pin.
+    //    VACTUAL == 0 is the only thing that selects STEP/DIR operation.
     tmc2209_writeRegister(dev->ic_id, TMC2209_VACTUAL, 0);
 
-    // 2. Enable the STEP/DIR interface by clearing pdn_disable in GCONF
-    // pdn_disable = 0 means STEP/DIR pins are active
-    tmc2209_fieldWrite(dev->ic_id, TMC2209_PDN_DISABLE_FIELD, 0);
+    // 2. Clear the flag while still holding the mutex, so a concurrent
+    //    tmc2209_set_internal_velocity() can't write VACTUAL behind our back.
+    dev->internal_running = false;
+
+    // 3. Keep UART mode correct. pdn_disable must be 1 when using UART.
+    //    This is normally already set in tmc2209_init(); it's idempotent here.
+    tmc2209_fieldWrite(dev->ic_id, TMC2209_PDN_DISABLE_FIELD, 1);
 
     xSemaphoreGive(dev->mutex);
 
-    ESP_LOGI(TAG, "Step/Dir mode enabled");
+    ESP_LOGI(TAG, "Step/Dir mode enabled (VACTUAL=0)");
     return ESP_OK;
 }
 
@@ -645,15 +699,18 @@ esp_err_t tmc2209_has_error(tmc2209_dev_t *dev, bool *has_error)
     // - Latched driver error (drv_err)
     // - Undervoltage on charge pump (uv_cp)
 
-    bool ot = (drv_status >> 17) & 0x1;       // Overtemperature
-    bool s2ga = (drv_status >> 19) & 0x1;     // Short to ground A
-    bool s2gb = (drv_status >> 20) & 0x1;     // Short to ground B
-    bool ola = (drv_status >> 21) & 0x1;      // Open load A
-    bool olb = (drv_status >> 22) & 0x1;      // Open load B
-    bool drv_err = (gstat >> 1) & 0x1;        // Latched driver error
-    bool uv_cp = (gstat >> 2) & 0x1;          // Undervoltage charge pump
+    // DRV_STATUS: 0 otpw, 1 ot, 2 s2ga, 3 s2gb, 4 s2vsa, 5 s2vsb, 6 ola, 7 olb, 16..20 CS_ACTUAL
+    bool ot    = (drv_status >> 1) & 1;
+    bool s2ga  = (drv_status >> 2) & 1;
+    bool s2gb  = (drv_status >> 3) & 1;
+    bool s2vsa = (drv_status >> 4) & 1;
+    bool s2vsb = (drv_status >> 5) & 1;
+    // Open load (bits 6/7) is deliberately excluded: the datasheet says it is only
+    // reliable while moving at moderate speed, so it false-triggers at standstill.
+    bool drv_err = (gstat >> 1) & 1;   // GSTAT bit 1
+    bool uv_cp   = (gstat >> 2) & 1;   // GSTAT bit 2
 
-    *has_error = (ot || s2ga || s2gb || ola || olb || drv_err || uv_cp);
+    *has_error = (ot || s2ga || s2gb || s2vsa || s2vsb || drv_err || uv_cp);
 
     if (*has_error) {
         ESP_LOGW(TAG, "Error detected! DRV_STATUS=0x%08lX, GSTAT=0x%08lX",
@@ -689,7 +746,7 @@ esp_err_t tmc2209_is_overtemp(tmc2209_dev_t *dev, bool *overtemp)
         return ESP_ERR_TIMEOUT;
     }
 
-    // Read the ot (overtemperature) flag from DRV_STATUS (bit 17)
+    // Read the ot (overtemperature) flag from DRV_STATUS (bit 1)
     uint32_t ot_flag = tmc2209_fieldRead(dev->ic_id, TMC2209_OT_FIELD);
 
     xSemaphoreGive(dev->mutex);

@@ -16,6 +16,7 @@ typedef struct {
 } motor_t;
 
 static motor_t s_motors[MOTOR_MANAGER_COUNT];
+static tmc_settings_t s_shadow[MOTOR_MANAGER_COUNT];
 
 // ============================================================
 // Motion backend abstraction (the UART / STEP-DIR seam)
@@ -89,6 +90,15 @@ static esp_err_t motor_init(motor_t *m, uart_port_t port, int tx, int rx,
     tmc2209_set_enabled(&m->dev, true);
     m->mode = mode;
     m->running = false;
+
+    s_shadow[ic_id].run_current_ma = 800;
+    s_shadow[ic_id].hold_current_ma = 400;
+    s_shadow[ic_id].microsteps = 16;
+    s_shadow[ic_id].stealthchop = (mode == HW_MOTION_UART);
+    s_shadow[ic_id].hold_delay = 6;
+    s_shadow[ic_id].tpwmthrs = 0;
+    s_shadow[ic_id].dir_invert = false;
+
     return ESP_OK;
 }
 
@@ -126,4 +136,40 @@ bool motor_manager_is_idle(motor_manager_id_t motor)
         return true;
     }
     return !s_motors[motor].running;
+}
+
+// ============================================================
+// Readback API
+// ============================================================
+esp_err_t motor_manager_read_state(motor_manager_id_t motor, motor_manager_report_t *out_report)
+{
+    if (motor >= MOTOR_MANAGER_COUNT || out_report == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    motor_t *m = &s_motors[motor];
+
+    // 1. Baseline: assume everything is from the shadow
+    out_report->effective = s_shadow[motor];
+    out_report->verified_fields = 0;
+    out_report->shadowed_fields = TMC_F_RUN_CURRENT | TMC_F_HOLD_CURRENT |
+                                  TMC_F_MICROSTEPS | TMC_F_STEALTHCHOP;
+
+    // 2. Try to read Run Current from the physical device
+    uint32_t actual_ma = 0;
+    if (tmc2209_get_run_current(&m->dev, &actual_ma) == ESP_OK) {
+        out_report->effective.run_current_ma = (uint16_t)actual_ma;
+        out_report->verified_fields |= TMC_F_RUN_CURRENT;
+        out_report->shadowed_fields &= ~TMC_F_RUN_CURRENT; // Remove from shadow mask
+    }
+
+    // 3. Try to read StealthChop state from the physical device
+    bool actual_sc = false;
+    if (tmc2209_is_stealthchop_enabled(&m->dev, &actual_sc) == ESP_OK) {
+        out_report->effective.stealthchop = actual_sc;
+        out_report->verified_fields |= TMC_F_STEALTHCHOP;
+        out_report->shadowed_fields &= ~TMC_F_STEALTHCHOP;
+    }
+
+    return ESP_OK;
 }

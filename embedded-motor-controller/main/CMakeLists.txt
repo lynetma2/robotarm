@@ -10,4 +10,5 @@ idf_component_register(SRCS
                             local_input
                             app_config
                             motor_config
+                            config_store_nvs
 )

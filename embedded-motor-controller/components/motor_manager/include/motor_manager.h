@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "motor_config_types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,6 +37,23 @@ void motor_manager_apply(motor_manager_id_t motor, int32_t speed);
  * Used later by the config service as an apply interlock.
  */
 bool motor_manager_is_idle(motor_manager_id_t motor);
+
+/**
+ * @brief Read the current state of the motor driver.
+ *
+ * Populates `effective` with the best known values.
+ * `verified_fields` contains a mask of fields successfully read from the DEVICE.
+ * `shadowed_fields` contains a mask of fields read from the manager's SHADOW
+ * (for write-only registers like hold_current or microsteps).
+ */
+typedef struct {
+    tmc_settings_t effective;
+    uint32_t       verified_fields;
+    uint32_t       shadowed_fields;
+} motor_manager_report_t;
+
+esp_err_t motor_manager_read_state(motor_manager_id_t motor, motor_manager_report_t *out_report);
+
 
 #ifdef __cplusplus
 }

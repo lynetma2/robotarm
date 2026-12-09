@@ -134,10 +134,39 @@ esp_err_t tmc2209_set_run_current(tmc2209_dev_t *dev, uint32_t current_ma);
 /** @brief Set the motor hold current (IHOLD) in milliamps. */
 esp_err_t tmc2209_set_hold_current(tmc2209_dev_t *dev, uint32_t current_ma);
 
-/** @brief Get the current run current setting in milliamps. */
+/**
+ * @brief Get the configured run current (IRUN) in mA RMS.
+ *
+ * The value is reconstructed from the IRUN field and the VSENSE bit using the
+ * same formula as tmc2209_set_run_current(), so it reflects the 5-bit
+ * quantization (e.g. a requested 800 mA may read back as ~790 mA).
+ *
+ * @note IHOLD_IRUN is write-only on the TMC2209. IRUN is served from the
+ *       vendor library's shadow cache, so TMC2209_CACHE must be enabled and
+ *       the register must have been written at least once. Otherwise IRUN
+ *       reads 0, which converts to about 1/32 of full scale.
+ *
+ * @param[in]  dev         Driver handle.
+ * @param[out] current_ma  Run current in mA RMS.
+ * @return ESP_OK, ESP_ERR_INVALID_ARG, or ESP_ERR_TIMEOUT (mutex).
+ */
 esp_err_t tmc2209_get_run_current(tmc2209_dev_t *dev, uint32_t *current_ma);
 
-/** @brief Get the actual measured motor current in milliamps. */
+/**
+ * @brief Get the current scale the driver is applying right now, in mA RMS.
+ *
+ * Derived from DRV_STATUS.CS_ACTUAL (bits 20..16) and VSENSE.
+ *
+ * @warning This is NOT a measurement. The TMC2209 has no current ADC.
+ *          CS_ACTUAL is the commanded scale after IRUN/IHOLD selection,
+ *          the IHOLDDELAY ramp-down and CoolStep adjustments. It does not
+ *          detect a wrong R_sense value, a stalled rotor or a faulty coil.
+ *
+ * @note On a UART failure the vendor layer returns 0, so the result is 0 mA.
+ *
+ * @param[in]  dev         Driver handle.
+ * @param[out] current_ma  Applied current in mA RMS.
+ */
 esp_err_t tmc2209_get_actual_current(tmc2209_dev_t *dev, uint32_t *current_ma);
 
 // ============================================================
@@ -167,7 +196,7 @@ esp_err_t tmc2209_set_standstill_mode(tmc2209_dev_t *dev, uint8_t mode);
 esp_err_t tmc2209_set_stallguard_enabled(tmc2209_dev_t *dev, bool enabled);
 
 /** @brief Set the StallGuard sensitivity threshold. */
-esp_err_t tmc2209_set_stallguard_threshold(tmc2209_dev_t *dev, int8_t threshold);
+esp_err_t tmc2209_set_stallguard_threshold(tmc2209_dev_t *dev, uint8_t threshold);
 
 /** @brief Set the minimum velocity for StallGuard to be active. */
 esp_err_t tmc2209_set_stallguard_velocity_threshold(tmc2209_dev_t *dev, uint32_t velocity);
