@@ -1,0 +1,55 @@
+//
+// Created by 99sun on 09-12-2026.
+//
+
+#pragma once
+#include "esp_err.h"
+#include "motor_config_types.h"
+#include "config_store.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    const config_store_t *store;
+    uint8_t default_motor_count; // board motor count; used only if no config in store
+} motor_config_service_deps_t;
+
+/** Result of an update operation. */
+typedef struct {
+    esp_err_t status;
+    uint32_t  rejected_fields;  // tmc_field_t mask of fields that failed validation
+    uint32_t  new_revision;     // revision after the update (if accepted)
+    bool      reboot_required;  // true if the change needs a reboot to take effect
+} config_update_result_t;
+
+/**
+ * Initialize the service: load config from the store (or fall back to defaults).
+ * Does NOT touch the motors; call apply_boot() after motor_manager is initialized.
+ */
+esp_err_t motor_config_service_init(const motor_config_service_deps_t *deps);
+
+/** Apply the loaded config's TMC settings to each motor via motor_manager. */
+esp_err_t motor_config_service_apply_boot(void);
+
+/** Get a copy of the current (desired) config. */
+esp_err_t motor_config_service_get(motor_config_set_t *out);
+
+/** Persist the current in-memory config to the store. */
+esp_err_t motor_config_service_commit(void);
+
+/**
+ * Update one motor's TMC settings using a field mask.
+ * Validates the result; optionally applies to hardware now and/or persists.
+ */
+esp_err_t motor_config_service_update_tmc(uint8_t motor_index,
+                                          uint32_t field_mask,
+                                          const tmc_settings_t *values,
+                                          bool apply_now,
+                                          bool persist,
+                                          config_update_result_t *result);
+
+#ifdef __cplusplus
+}
+#endif

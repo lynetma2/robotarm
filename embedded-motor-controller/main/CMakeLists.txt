@@ -11,4 +11,5 @@ idf_component_register(SRCS
                             app_config
                             motor_config
                             config_store_nvs
+                            motor_config_service
 )

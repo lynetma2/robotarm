@@ -130,6 +130,38 @@ void motor_manager_apply(motor_manager_id_t motor, int32_t speed)
     motor_apply(&s_motors[motor], speed);
 }
 
+esp_err_t motor_manager_apply_settings(motor_manager_id_t motor, const tmc_settings_t *settings)
+{
+    if (motor >= MOTOR_MANAGER_COUNT || settings == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    motor_t *m = &s_motors[motor];
+
+    // Apply the settings the tmc2209 library currently supports.
+    esp_err_t err;
+
+    err = tmc2209_set_run_current(&m->dev, settings->run_current_ma);
+    if (err != ESP_OK) return err;
+
+    err = tmc2209_set_hold_current(&m->dev, settings->hold_current_ma);
+    if (err != ESP_OK) return err;
+
+    err = tmc2209_set_microsteps(&m->dev, settings->microsteps);
+    if (err != ESP_OK) return err;
+
+    err = tmc2209_set_stealthchop(&m->dev, settings->stealthchop);
+    if (err != ESP_OK) return err;
+
+    // Update the shadow to reflect the newly applied settings.
+    // (hold_delay / tpwmthrs / dir_invert are kept in shadow for future library support)
+    s_shadow[motor] = *settings;
+
+    ESP_LOGI(TAG, "Motor %d: applied settings (run=%dmA hold=%dmA usteps=%d stealth=%s)",
+             motor, settings->run_current_ma, settings->hold_current_ma,
+             settings->microsteps, settings->stealthchop ? "ON" : "OFF");
+    return ESP_OK;
+}
+
 bool motor_manager_is_idle(motor_manager_id_t motor)
 {
     if (motor >= MOTOR_MANAGER_COUNT) {
@@ -173,3 +205,4 @@ esp_err_t motor_manager_read_state(motor_manager_id_t motor, motor_manager_repor
 
     return ESP_OK;
 }
+

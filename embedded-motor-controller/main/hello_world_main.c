@@ -12,6 +12,7 @@
 #include "motor_manager.h"
 #include "config_store_nvs.h"
 #include "motor_config_defaults.h"
+#include "motor_config_service.h"
 
 static const char *TAG = "main";
 
@@ -93,36 +94,25 @@ void app_main(void)
 
     ESP_LOGI(TAG, "Starting motor controller...");
 
-    // 1. Initialize NVS Config Store
+    // 1. Storage
     config_store_t store;
     ESP_ERROR_CHECK(config_store_nvs_init(&store));
 
-    // 2. Load Config
-    motor_config_set_t active_config;
-    if (store.load(store.ctx, &active_config) != ESP_OK) {
-        ESP_LOGI(TAG, "No valid config found in NVS. Loading defaults...");
-        motor_cfg_defaults_set(&active_config, 2);
-
-        // Save defaults to NVS so we don't have to do this next time
-        store.save(store.ctx, &active_config);
-    }
-
-    ESP_LOGI(TAG, "Active config loaded: Schema v%lu, Rev %lu, %u motors",
-             active_config.schema_version, active_config.revision, active_config.count);
-
-
-    // 3. Initialize input providers
+    // 2. Inputs + motors (motor_manager hardware comes up with safe defaults)
     ESP_ERROR_CHECK(local_hw_provider.init());
-    // Future: ESP_ERROR_CHECK(wifi_provider.init());
-
-    // 4. Initialize and start the jog controller
     ESP_ERROR_CHECK(jog_controller_init());
+
+    // 3. Config service: load config, then apply it to the motors
+    motor_config_service_deps_t svc_deps = {
+        .store = &store,
+        .default_motor_count = 2,   // this bench has two motors
+    };
+    ESP_ERROR_CHECK(motor_config_service_init(&svc_deps));
+    ESP_ERROR_CHECK(motor_config_service_apply_boot());
+
+    // 4. Start tasks
     jog_controller_start();
-
-    // 5. Start the arbitrator task
     xTaskCreate(input_arbitrator_task, "arbitrator", 4096, NULL, 5, NULL);
-
-    // 6. Start the new monitor task
     xTaskCreate(state_monitor_task, "monitor", 4096, NULL, 3, NULL);
 
     ESP_LOGI(TAG, "System ready.");

@@ -54,6 +54,15 @@ typedef struct {
 
 esp_err_t motor_manager_read_state(motor_manager_id_t motor, motor_manager_report_t *out_report);
 
+/**
+ * Apply TMC settings (currents, microsteps, stealthchop) to one motor.
+ * Updates the internal shadow state used for readback.
+ *
+ * Note: applies only the fields the tmc2209 library currently supports
+ * (run/hold current, microsteps, stealthchop). hold_delay/tpwmthrs/dir_invert
+ * are stored in the shadow but not yet writable via the library.
+ */
+esp_err_t motor_manager_apply_settings(motor_manager_id_t motor, const tmc_settings_t *settings);
 
 #ifdef __cplusplus
 }
