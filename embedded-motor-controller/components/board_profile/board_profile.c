@@ -50,7 +50,7 @@ void board_profile_defaults(motor_config_set_t *out)
 
 size_t board_profile_reserved_gpios(int *buf, size_t cap)
 {
-    const int r[] = { HW_BTN1_GPIO, HW_BTN2_GPIO, HW_BTN3_GPIO, HW_POT_GPIO };
+    const int r[] = { HW_BTN1_GPIO, HW_BTN2_GPIO, HW_BTN3_GPIO, HW_POT_GPIO, HW_RGB_LED_GPIO };
     size_t n = sizeof(r) / sizeof(r[0]);
     if (!buf) return 0;
     if (n > cap) n = cap;

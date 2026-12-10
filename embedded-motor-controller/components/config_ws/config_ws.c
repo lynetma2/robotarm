@@ -135,6 +135,7 @@ static void handle_message(httpd_req_t *req, const char *msg)
         cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
         if (err == ESP_OK) cJSON_AddItemToObject(resp, "config", config_to_json(&cfg));
         else cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+        cJSON_AddBoolToObject(resp, "reboot_required", motor_config_service_reboot_required());
 
     } else if (strcmp(cmd, "get_state") == 0) {
         cJSON *jm = cJSON_GetObjectItem(root, "motor");
@@ -260,6 +261,106 @@ static void handle_message(httpd_req_t *req, const char *msg)
         } else {
             cJSON_AddStringToObject(resp, "error", "bad_motor");
         }
+
+        } else if (strcmp(cmd, "set_backend") == 0) {
+        cJSON *jm = cJSON_GetObjectItem(root, "motor");
+        cJSON *jb = cJSON_GetObjectItem(root, "backend");
+        int motor = cJSON_IsNumber(jm) ? jm->valueint : -1;
+        const char *b = cJSON_IsString(jb) ? jb->valuestring : "";
+        motor_pins_t v = {0};
+        bool valid = true;
+        if      (strcmp(b, "uart") == 0)    v.backend = MOTION_BACKEND_UART;
+        else if (strcmp(b, "stepdir") == 0) v.backend = MOTION_BACKEND_STEPDIR;
+        else valid = false;
+
+        if (motor < 0 || !valid) {
+            cJSON_AddBoolToObject(resp, "ok", false);
+            cJSON_AddStringToObject(resp, "error", "bad_args");
+        } else {
+            config_update_result_t r;
+            esp_err_t err = motor_config_service_update_pins((uint8_t)motor, PIN_F_BACKEND, &v, &r);
+            cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+            if (err == ESP_OK) {
+                cJSON_AddNumberToObject(resp, "new_revision", r.new_revision);
+                cJSON_AddBoolToObject(resp, "reboot_required", r.reboot_required);
+            } else {
+                cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+                cJSON_AddNumberToObject(resp, "rejected_fields", r.rejected_fields);
+            }
+        }
+
+    } else if (strcmp(cmd, "set_pins") == 0) {
+        cJSON *jm = cJSON_GetObjectItem(root, "motor");
+        int motor = cJSON_IsNumber(jm) ? jm->valueint : -1;
+        cJSON *f = cJSON_GetObjectItem(root, "fields");
+        if (motor < 0 || !cJSON_IsObject(f)) {
+            cJSON_AddBoolToObject(resp, "ok", false);
+            cJSON_AddStringToObject(resp, "error", "bad_args");
+        } else {
+            motor_pins_t v = {0};
+            uint32_t mask = 0;
+            cJSON *it;
+            if ((it = cJSON_GetObjectItem(f, "uart_port")) && cJSON_IsNumber(it)) {
+                v.uart_port = (int8_t)it->valueint; mask |= PIN_F_UART_PORT;
+            }
+            if ((it = cJSON_GetObjectItem(f, "tx_gpio")) && cJSON_IsNumber(it)) {
+                v.tx_gpio = (int8_t)it->valueint; mask |= PIN_F_TX;
+            }
+            if ((it = cJSON_GetObjectItem(f, "rx_gpio")) && cJSON_IsNumber(it)) {
+                v.rx_gpio = (int8_t)it->valueint; mask |= PIN_F_RX;
+            }
+            if ((it = cJSON_GetObjectItem(f, "en_gpio")) && cJSON_IsNumber(it)) {
+                v.en_gpio = (int8_t)it->valueint; mask |= PIN_F_EN;
+            }
+            if ((it = cJSON_GetObjectItem(f, "step_gpio")) && cJSON_IsNumber(it)) {
+                v.step_gpio = (int8_t)it->valueint; mask |= PIN_F_STEP;
+            }
+            if ((it = cJSON_GetObjectItem(f, "dir_gpio")) && cJSON_IsNumber(it)) {
+                v.dir_gpio = (int8_t)it->valueint; mask |= PIN_F_DIR;
+            }
+            if ((it = cJSON_GetObjectItem(f, "baud_rate")) && cJSON_IsNumber(it)) {
+                v.baud_rate = (uint32_t)it->valuedouble; mask |= PIN_F_BAUD;
+            }
+            if ((it = cJSON_GetObjectItem(f, "node_address")) && cJSON_IsNumber(it)) {
+                v.node_address = (uint8_t)it->valueint; mask |= PIN_F_NODE_ADDR;
+            }
+            if ((it = cJSON_GetObjectItem(f, "r_sense_mohm")) && cJSON_IsNumber(it)) {
+                v.r_sense_mohm = (uint16_t)it->valueint; mask |= PIN_F_R_SENSE;
+            }
+            if ((it = cJSON_GetObjectItem(f, "backend"))) {
+                if (cJSON_IsNumber(it)) {
+                    v.backend = it->valueint ? MOTION_BACKEND_UART : MOTION_BACKEND_STEPDIR;
+                    mask |= PIN_F_BACKEND;
+                } else if (cJSON_IsString(it)) {
+                    if (strcmp(it->valuestring, "uart") == 0) {
+                        v.backend = MOTION_BACKEND_UART; mask |= PIN_F_BACKEND;
+                    } else if (strcmp(it->valuestring, "stepdir") == 0) {
+                        v.backend = MOTION_BACKEND_STEPDIR; mask |= PIN_F_BACKEND;
+                    }
+                }
+            }
+
+            if (mask == 0) {
+                cJSON_AddBoolToObject(resp, "ok", false);
+                cJSON_AddStringToObject(resp, "error", "no_fields");
+            } else {
+                config_update_result_t r;
+                esp_err_t err = motor_config_service_update_pins((uint8_t)motor, mask, &v, &r);
+                cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+                if (err == ESP_OK) {
+                    cJSON_AddNumberToObject(resp, "new_revision", r.new_revision);
+                    cJSON_AddBoolToObject(resp, "reboot_required", r.reboot_required);
+                } else {
+                    cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+                    cJSON_AddNumberToObject(resp, "rejected_fields", r.rejected_fields);
+                }
+            }
+        }
+
+    } else if (strcmp(cmd, "reboot") == 0) {
+        esp_err_t err = motor_config_service_request_reboot();
+        cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+        if (err != ESP_OK) cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
 
     } else {
         cJSON_AddBoolToObject(resp, "ok", false);

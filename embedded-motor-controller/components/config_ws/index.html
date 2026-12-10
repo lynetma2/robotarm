@@ -41,6 +41,9 @@
         .seg button.active[data-p="m1"]{background:var(--red);}
         .seg button.active[data-p="m2"]{background:var(--cyan);}
         .seg button.active[data-p="both"]{background:var(--violet);}
+        .seg.small{margin-bottom:10px;}
+        .seg.small button{padding:7px 0;font-size:12px;letter-spacing:1px;}
+        .seg.small button.active{background:var(--cyan);}
         .speedrow{display:flex;align-items:center;gap:12px;margin-bottom:6px;}
         .readout{font-family:var(--mono);font-size:22px;color:var(--amber);min-width:110px;text-align:right;}
         .readout small{display:block;font-size:10px;color:var(--dim);letter-spacing:1px;}
@@ -63,6 +66,11 @@
             color:var(--txt);cursor:pointer;font-size:13px;transition:.15s;}
         .btn:hover{border-color:var(--cyan);color:var(--cyan);}
         .btn.warn:hover{border-color:var(--red);color:var(--red);}
+        .btn.primary{border-color:var(--amber);color:var(--amber);}
+        .btn.danger{border-color:var(--red);color:var(--red);background:rgba(255,77,94,.12);font-weight:700;}
+        .btn.danger:hover{background:var(--red);color:#0b0f14;}
+        .btn:disabled{opacity:.35;cursor:not-allowed;}
+        .btn:disabled:hover{border-color:var(--line);color:var(--txt);}
         .field{display:flex;align-items:center;gap:8px;margin-bottom:8px;}
         .field label{font-size:12px;color:var(--dim);width:90px;}
         .field input{width:100px;padding:8px;border-radius:8px;border:1px solid var(--line);
@@ -90,9 +98,35 @@
         .pin{background:#0a1017;border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center;}
         .pin span{display:block;font-size:10px;letter-spacing:1px;color:var(--dim);}
         .pin b{font-family:var(--mono);font-size:17px;color:var(--txt);}
+        .pin input{width:100%;background:transparent;border:none;outline:none;padding:2px 0;
+            color:var(--txt);font-family:var(--mono);font-size:17px;text-align:center;}
+        .pin input:focus{color:var(--cyan);}
+        .pin.dirty{border-color:var(--amber);}
         .meta{margin-top:10px;font-family:var(--mono);font-size:11px;color:var(--dim);}
         .pending{margin-top:10px;font-size:11px;color:var(--amber);}
         .placeholder{color:var(--dim);font-size:12px;font-family:var(--mono);}
+
+        /* ---- reboot bar + overlay ---- */
+        .rebootbar{display:none;align-items:center;justify-content:space-between;gap:12px;
+            padding:12px 14px;margin-bottom:14px;border-radius:12px;font-size:13px;
+            border:1px solid var(--amber);background:rgba(255,176,32,.10);color:var(--amber);}
+        #rebootoverlay{position:fixed;inset:0;z-index:99;display:none;align-items:center;justify-content:center;
+            background:radial-gradient(900px 600px at 50% 30%, rgba(255,77,94,.28), transparent 70%), rgba(8,2,4,.92);
+            backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}
+        #rebootoverlay.show{display:flex;}
+        .rbox{text-align:center;padding:28px;}
+        .rspinner{width:74px;height:74px;margin:0 auto 18px;border-radius:50%;
+            background:conic-gradient(from 0deg, rgba(255,77,94,0) 0 65%, var(--red) 100%);
+            -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 8px),#000 0);
+            mask:radial-gradient(farthest-side,transparent calc(100% - 8px),#000 0);
+            animation:spin 1s linear infinite;}
+        @keyframes spin{to{transform:rotate(360deg);}}
+        .rtitle{font-size:30px;font-weight:900;letter-spacing:6px;color:var(--red);
+            text-shadow:0 0 24px rgba(255,77,94,.6);}
+        .rsub{margin-top:6px;color:#ffb3ba;font-size:13px;}
+        .relapsed{margin-top:14px;font-family:var(--mono);font-size:22px;color:#fff;}
+        .rhint{margin-top:10px;font-size:11px;color:#c98a92;}
+        body.rebooting .pill{border-color:var(--red);color:var(--red);}
     </style>
 </head>
 <body>
@@ -101,6 +135,11 @@
         <h1>MOTOR<span>BENCH</span></h1>
         <span class="pill"><span class="dot" id="dot"></span><span id="status">connecting…</span></span>
     </header>
+
+    <div class="rebootbar" id="rebootbar">
+        <span>⚠ Pending pinout / backend changes.</span>
+        <button class="btn danger" onclick="doReboot()">Reboot to apply</button>
+    </div>
 
     <div class="grid">
         <section class="card">
@@ -147,7 +186,7 @@
         <div class="row" style="margin-top:12px;">
             <button class="btn" onclick="refreshPins()">Refresh Pinout</button>
         </div>
-        <div class="hint">Desired pinout is stored in NVS. Pin/backend changes take effect after a reboot.</div>
+        <div class="hint">Edits are staged to NVS, never applied live. Reboot to activate a new pinout or backend.</div>
     </section>
 
     <section class="card" style="margin-top:14px;">
@@ -156,9 +195,20 @@
     </section>
 </div>
 
+<div id="rebootoverlay">
+    <div class="rbox">
+        <div class="rspinner"></div>
+        <div class="rtitle">REBOOTING</div>
+        <div class="rsub">applying pinout / backend changes</div>
+        <div class="relapsed"><span id="rebootelapsed">0s</span></div>
+        <div class="rhint">motors disabled · reconnecting automatically</div>
+    </div>
+</div>
+
 <script>
     let ws, id=0, jogDir=0, jogTimer=null;
-    const pinState={};
+    let rebooting=false, rebootStart=0, rebootTick=null, rebootPending=false;
+    const pinState={}, pinEdit={}, pinDirty={}, pending={};
     const $=s=>document.getElementById(s);
     const logEl=$('log');
     function log(s){logEl.textContent+=s+"\n";logEl.scrollTop=logEl.scrollHeight;}
@@ -168,26 +218,38 @@
         ws.onopen=()=>{
             $('dot').classList.add('on');
             $('status').textContent="connected";
+            if(rebooting) exitRebooting();
             log("connected");
             send({cmd:'jog_info'},true);
             refreshPins();
         };
-        ws.onclose=()=>{$('dot').classList.remove('on');$('status').textContent="disconnected";stopJog(true);setTimeout(connect,1500);};
-        ws.onerror=()=>{$('status').textContent="error";};
+        ws.onclose=()=>{
+            $('dot').classList.remove('on');
+            $('status').textContent = rebooting ? "rebooting" : "disconnected";
+            stopJog(true);
+            setTimeout(connect,1500);
+        };
+        ws.onerror=()=>{ if(!rebooting) $('status').textContent="error"; };
         ws.onmessage=e=>{
             log("<< "+e.data);
             try{
                 const m=JSON.parse(e.data);
                 if(m.max_speed){$('speed').max=m.max_speed;}
+                if(typeof m.reboot_required==='boolean') setRebootPending(m.reboot_required);
                 if(m.desired){
                     pinState[m.motor]=m;
+                    if(!pinDirty[m.motor]) pinEdit[m.motor]={...m.desired};
                     renderWiring();
                 }
+                const cb=pending[m.id];
+                if(cb){ delete pending[m.id]; cb(m); }
             }catch(_){}
         };
     }
-    function send(obj,quiet){
-        obj.id=++id; const s=JSON.stringify(obj);
+    function send(obj,quiet,cb){
+        obj.id=++id;
+        if(cb) pending[obj.id]=cb;
+        const s=JSON.stringify(obj);
         if(ws&&ws.readyState===1){ws.send(s); if(!quiet)log(">> "+s);}
         else if(!quiet)log("not connected");
     }
@@ -200,6 +262,7 @@
     function speed(){return +$('speed').value;}
     function pushJog(){ if(jogDir!==0) send({cmd:'jog',speed:jogDir*speed()},true); }
     function startJog(dir,el){
+        if(rebooting) return;
         jogDir=dir; el.classList.add('held');
         $('jogstate').textContent = dir>0?"CW":"CCW";
         pushJog(); clearInterval(jogTimer); jogTimer=setInterval(pushJog,150);
@@ -240,22 +303,41 @@
       <circle cx="12" cy="36" r="1.7" fill="#3a4c66"/><circle cx="36" cy="36" r="1.7" fill="#3a4c66"/>
     </svg>`;
 
+    const PIN_KEYS=['uart_port','tx_gpio','rx_gpio','en_gpio','step_gpio','dir_gpio',
+        'baud_rate','node_address','r_sense_mohm','backend'];
+
     function backendName(b){return b===0?"STEP/DIR":"UART";}
-    function pinCell(label,val){return `<div class="pin"><span>${label}</span><b>${val}</b></div>`;}
+
+    function pinInput(mi,k,label){
+        const e=pinEdit[mi];
+        const dirty = pinState[mi] && e[k]!==pinState[mi].desired[k];
+        return `<div class="pin ${dirty?'dirty':''}"><span>${label}</span>
+          <input type="number" value="${e[k]}" data-m="${mi}" data-k="${k}"></div>`;
+    }
 
     function renderMotor(m){
-        const d=m.desired, a=m.active;
-        const isSD=d.backend===0;
+        const mi=m.motor, d=m.desired, a=m.active, e=pinEdit[mi]||d;
+        const dirty=!!pinDirty[mi];
         const changed = a && JSON.stringify(d)!==JSON.stringify(a);
         return `<div class="mtile">
-          <div class="mhead">${MOTOR_SVG}<div class="mname">MOTOR ${m.motor+1}</div>
-            <div class="badge ${isSD?'sd':''}">${backendName(d.backend)}</div></div>
-          <div class="pins">
-            ${pinCell('TX',d.tx_gpio)}${pinCell('RX',d.rx_gpio)}${pinCell('EN',d.en_gpio)}
-            ${pinCell('STEP',d.step_gpio)}${pinCell('DIR',d.dir_gpio)}${pinCell('UART',d.uart_port)}
+          <div class="mhead">${MOTOR_SVG}<div class="mname">MOTOR ${mi+1}</div>
+            <div class="badge ${a&&a.backend===0?'sd':''}">${a?backendName(a.backend):'—'} active</div></div>
+          <div class="seg small" data-backend="${mi}">
+            <button data-b="0" class="${e.backend===0?'active':''}">STEP/DIR</button>
+            <button data-b="1" class="${e.backend===1?'active':''}">UART</button>
           </div>
-          <div class="meta">${d.baud_rate} baud · node ${d.node_address} · Rs ${d.r_sense_mohm} mΩ</div>
-          ${changed?`<div class="pending">⚠ pending change — reboot to apply (active: ${backendName(a.backend)})</div>`:''}
+          <div class="pins">
+            ${pinInput(mi,'tx_gpio','TX')}${pinInput(mi,'rx_gpio','RX')}${pinInput(mi,'en_gpio','EN')}
+            ${pinInput(mi,'step_gpio','STEP')}${pinInput(mi,'dir_gpio','DIR')}${pinInput(mi,'uart_port','UART')}
+          </div>
+          <div class="pins" style="margin-top:8px;">
+            ${pinInput(mi,'baud_rate','BAUD')}${pinInput(mi,'node_address','NODE')}${pinInput(mi,'r_sense_mohm','RSENSE')}
+          </div>
+          <div class="row" style="margin-top:12px;">
+            <button id="stage-${mi}" class="btn primary" onclick="stagePins(${mi})" ${dirty?'':'disabled'}>Stage changes</button>
+            <button class="btn" onclick="resetEdit(${mi})">Revert</button>
+          </div>
+          ${changed?`<div class="pending">⚠ desired differs from active — reboot to apply</div>`:''}
         </div>`;
     }
 
@@ -267,6 +349,85 @@
     function refreshPins(){
         send({cmd:'get_pins',motor:0},true);
         send({cmd:'get_pins',motor:1},true);
+    }
+
+    function resetEdit(mi){
+        if(!pinState[mi])return;
+        pinEdit[mi]={...pinState[mi].desired};
+        pinDirty[mi]=false;
+        renderWiring();
+    }
+
+    function stagePins(mi){
+        const d=pinState[mi].desired, e=pinEdit[mi];
+        const fields={};
+        PIN_KEYS.forEach(k=>{ if(e[k]!==d[k]) fields[k]=e[k]; });
+        if(!Object.keys(fields).length){ log("no changes to stage"); return; }
+        send({cmd:'set_pins',motor:mi,fields:fields},false,(r)=>{
+            if(r.ok){
+                pinDirty[mi]=false;
+                log("staged — reboot to apply");
+                refreshPins();
+            }else{
+                log("stage FAILED: "+(r.error||"")+" rejected=0x"+(r.rejected_fields||0).toString(16));
+            }
+        });
+    }
+
+    $('wiring').addEventListener('input',e=>{
+        const el=e.target;
+        if(el.tagName!=='INPUT')return;
+        const mi=+el.dataset.m, k=el.dataset.k;
+        pinEdit[mi][k]=+el.value;
+        const d=pinState[mi].desired;
+        pinDirty[mi]=PIN_KEYS.some(x=>pinEdit[mi][x]!==d[x]);
+        el.parentElement.classList.toggle('dirty', pinEdit[mi][k]!==d[k]);
+        const btn=$('stage-'+mi); if(btn) btn.disabled=!pinDirty[mi];
+    });
+
+    $('wiring').addEventListener('click',e=>{
+        const b=e.target.closest('button[data-b]'); if(!b)return;
+        const mi=+b.parentElement.dataset.backend;
+        pinEdit[mi].backend=+b.dataset.b;
+        const d=pinState[mi].desired;
+        pinDirty[mi]=PIN_KEYS.some(x=>pinEdit[mi][x]!==d[x]);
+        renderWiring();
+    });
+
+    /* ---- reboot flow ---- */
+    function setRebootPending(v){
+        rebootPending=!!v;
+        $('rebootbar').style.display = rebootPending ? 'flex' : 'none';
+    }
+
+    function enterRebooting(){
+        if(rebooting)return;
+        rebooting=true; rebootStart=Date.now();
+        stopJog(true);
+        document.body.classList.add('rebooting');
+        $('rebootoverlay').classList.add('show');
+        $('status').textContent="rebooting";
+        $('dot').classList.remove('on');
+        if(rebootTick) clearInterval(rebootTick);
+        rebootTick=setInterval(()=>{
+            $('rebootelapsed').textContent=((Date.now()-rebootStart)/1000).toFixed(0)+"s";
+        },250);
+    }
+
+    function exitRebooting(){
+        rebooting=false;
+        document.body.classList.remove('rebooting');
+        $('rebootoverlay').classList.remove('show');
+        if(rebootTick){clearInterval(rebootTick);rebootTick=null;}
+        setRebootPending(false);
+        log("controller back online");
+    }
+
+    function doReboot(){
+        if(!confirm("Reboot the controller now? Motors will stop."))return;
+        stopJog();
+        send({cmd:'reboot'},false,(r)=>{ if(r.ok) enterRebooting(); else log("reboot failed: "+(r.error||"")); });
+        setTimeout(()=>{ if(!rebooting) enterRebooting(); },1200);
     }
 
     connect();

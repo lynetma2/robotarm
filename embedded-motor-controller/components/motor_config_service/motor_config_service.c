@@ -4,6 +4,8 @@
 #include "motor_manager.h"
 #include "esp_log.h"
 #include <string.h>
+#include "esp_timer.h"
+#include "esp_system.h"
 
 static const char *TAG = "cfg_svc";
 
@@ -13,6 +15,9 @@ static uint8_t s_default_motor_count = 2;
 static void (*s_board_defaults)(motor_config_set_t *) = NULL;
 static const int *s_reserved = NULL;
 static size_t s_reserved_count = 0;
+static esp_timer_handle_t s_reboot_timer = NULL;
+
+static void reboot_cb(void *arg) { (void)arg; esp_restart(); }
 
 static void load_defaults(void)
 {
@@ -157,4 +162,74 @@ esp_err_t motor_config_service_update_tmc(uint8_t motor_index, uint32_t field_ma
 
     result->status = persist ? motor_config_service_commit() : ESP_OK;
     return result->status;
+}
+
+esp_err_t motor_config_service_update_pins(uint8_t motor_index, uint32_t field_mask,
+                                           const motor_pins_t *values,
+                                           config_update_result_t *result)
+{
+    if (result == NULL || values == NULL) return ESP_ERR_INVALID_ARG;
+    memset(result, 0, sizeof(*result));
+
+    if (motor_index >= s_config.count || field_mask == 0) {
+        result->status = ESP_ERR_INVALID_ARG;
+        return result->status;
+    }
+
+    motor_config_set_t candidate = s_config;
+    motor_pins_t *p = &candidate.motor[motor_index].pins;
+
+    if (field_mask & PIN_F_UART_PORT) p->uart_port    = values->uart_port;
+    if (field_mask & PIN_F_TX)        p->tx_gpio      = values->tx_gpio;
+    if (field_mask & PIN_F_RX)        p->rx_gpio      = values->rx_gpio;
+    if (field_mask & PIN_F_EN)        p->en_gpio      = values->en_gpio;
+    if (field_mask & PIN_F_STEP)      p->step_gpio    = values->step_gpio;
+    if (field_mask & PIN_F_DIR)       p->dir_gpio     = values->dir_gpio;
+    if (field_mask & PIN_F_BAUD)      p->baud_rate    = values->baud_rate;
+    if (field_mask & PIN_F_NODE_ADDR) p->node_address = values->node_address;
+    if (field_mask & PIN_F_R_SENSE)   p->r_sense_mohm = values->r_sense_mohm;
+    if (field_mask & PIN_F_BACKEND)   p->backend      = values->backend;
+
+    motor_cfg_set_report_t rep;
+    if (motor_cfg_validate_set(&candidate, s_reserved, s_reserved_count, &rep) != MOTOR_CFG_OK) {
+        uint32_t rej = 0;
+        for (uint8_t i = 0; i < candidate.count; i++) {
+            if (rep.motor[i].pins_rejected) {
+                ESP_LOGW(TAG, "motor %u pins rejected: mask 0x%lx",
+                         i, (unsigned long)rep.motor[i].pins_rejected);
+            }
+            rej |= rep.motor[i].pins_rejected;
+        }
+        result->status = ESP_ERR_INVALID_ARG;
+        result->rejected_fields = rej;
+        return result->status;
+    }
+
+    s_config = candidate;
+    s_config.revision++;
+    result->new_revision = s_config.revision;
+    result->reboot_required = motor_config_service_reboot_required();
+    result->status = motor_config_service_commit();
+
+    ESP_LOGI(TAG, "Pinout staged for motor %u (rev %lu, reboot=%d)",
+             motor_index, (unsigned long)s_config.revision, result->reboot_required);
+    return result->status;
+}
+
+esp_err_t motor_config_service_request_reboot(void)
+{
+    esp_err_t err = motor_config_service_commit();
+    if (err != ESP_OK) return err;
+
+    if (s_reboot_timer == NULL) {
+        const esp_timer_create_args_t args = {
+            .callback = &reboot_cb,
+            .name = "cfg_reboot",
+        };
+        err = esp_timer_create(&args, &s_reboot_timer);
+        if (err != ESP_OK) return err;
+    }
+    esp_timer_stop(s_reboot_timer);   // ignore error if not running
+    ESP_LOGW(TAG, "Reboot requested — restarting in 600 ms");
+    return esp_timer_start_once(s_reboot_timer, 600 * 1000);
 }

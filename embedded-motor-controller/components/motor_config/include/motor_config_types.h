@@ -102,6 +102,7 @@ typedef struct {
 typedef enum {
     MOTOR_CFG_WARN_USB_GPIO = 1u << 0,  /* GPIO 19/20 = USB-Serial-JTAG */
     MOTOR_CFG_WARN_UART0    = 1u << 1,  /* UART0 is usually the console */
+    MOTOR_CFG_WARN_PSRAM_GPIO = 1u << 2,   // 33..37: only reserved on octal-PSRAM modules
 } motor_cfg_warning_t;
 
 typedef struct {

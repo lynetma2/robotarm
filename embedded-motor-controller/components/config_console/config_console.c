@@ -19,6 +19,60 @@ static const char *backend_name(motion_backend_t b)
     return b == MOTION_BACKEND_STEPDIR ? "STEP/DIR" : "UART";
 }
 
+static int cmd_backend(int argc, char **argv)
+{
+    if (argc < 4) { printf("usage: config backend <motor> <uart|stepdir>\n"); return 1; }
+    uint8_t m = (uint8_t)strtol(argv[2], NULL, 10);
+    motor_pins_t v = {0};
+    if      (strcmp(argv[3], "uart") == 0)    v.backend = MOTION_BACKEND_UART;
+    else if (strcmp(argv[3], "stepdir") == 0) v.backend = MOTION_BACKEND_STEPDIR;
+    else { printf("backend must be uart or stepdir\n"); return 1; }
+
+    config_update_result_t r;
+    esp_err_t err = motor_config_service_update_pins(m, PIN_F_BACKEND, &v, &r);
+    if (err == ESP_OK) printf("staged (rev %lu) — reboot to apply\n", (unsigned long)r.new_revision);
+    else printf("FAILED: %s (rejected=0x%lx)\n", esp_err_to_name(err), (unsigned long)r.rejected_fields);
+    return err == ESP_OK ? 0 : 1;
+}
+
+static int cmd_pin(int argc, char **argv)
+{
+    if (argc < 5) {
+        printf("usage: config pin <motor> <field> <value>\n");
+        printf("fields: tx rx en step dir uart_port baud node rsense\n");
+        return 1;
+    }
+    uint8_t m = (uint8_t)strtol(argv[2], NULL, 10);
+    const char *f = argv[3];
+    long val = strtol(argv[4], NULL, 10);
+    motor_pins_t v = {0};
+    uint32_t mask = 0;
+
+    if      (strcmp(f, "tx") == 0)        { v.tx_gpio = (int8_t)val;   mask = PIN_F_TX; }
+    else if (strcmp(f, "rx") == 0)        { v.rx_gpio = (int8_t)val;   mask = PIN_F_RX; }
+    else if (strcmp(f, "en") == 0)        { v.en_gpio = (int8_t)val;   mask = PIN_F_EN; }
+    else if (strcmp(f, "step") == 0)      { v.step_gpio = (int8_t)val; mask = PIN_F_STEP; }
+    else if (strcmp(f, "dir") == 0)       { v.dir_gpio = (int8_t)val;  mask = PIN_F_DIR; }
+    else if (strcmp(f, "uart_port") == 0) { v.uart_port = (int8_t)val; mask = PIN_F_UART_PORT; }
+    else if (strcmp(f, "baud") == 0)      { v.baud_rate = (uint32_t)val; mask = PIN_F_BAUD; }
+    else if (strcmp(f, "node") == 0)      { v.node_address = (uint8_t)val; mask = PIN_F_NODE_ADDR; }
+    else if (strcmp(f, "rsense") == 0)    { v.r_sense_mohm = (uint16_t)val; mask = PIN_F_R_SENSE; }
+    else { printf("unknown field: %s\n", f); return 1; }
+
+    config_update_result_t r;
+    esp_err_t err = motor_config_service_update_pins(m, mask, &v, &r);
+    if (err == ESP_OK) printf("staged (rev %lu) — reboot to apply\n", (unsigned long)r.new_revision);
+    else printf("FAILED: %s (rejected=0x%lx)\n", esp_err_to_name(err), (unsigned long)r.rejected_fields);
+    return err == ESP_OK ? 0 : 1;
+}
+
+static int cmd_reboot(int argc, char **argv)
+{
+    esp_err_t err = motor_config_service_request_reboot();
+    printf("%s\n", err == ESP_OK ? "rebooting..." : esp_err_to_name(err));
+    return err == ESP_OK ? 0 : 1;
+}
+
 static int cmd_pins(int argc, char **argv)
 {
     if (argc < 3) { printf("usage: config pins <motor>\n"); return 1; }
@@ -155,6 +209,9 @@ static int cmd_config(int argc, char **argv)
     if (strcmp(argv[1], "commit") == 0) return cmd_commit(argc, argv);
     if (strcmp(argv[1], "reset") == 0)  return cmd_reset(argc, argv);
     if (strcmp(argv[1], "pins") == 0)   return cmd_pins(argc, argv);
+    if (strcmp(argv[1], "backend") == 0) return cmd_backend(argc, argv);
+    if (strcmp(argv[1], "pin") == 0)     return cmd_pin(argc, argv);
+    if (strcmp(argv[1], "reboot") == 0)  return cmd_reboot(argc, argv);
     printf("unknown subcommand: %s\n", argv[1]);
     return 1;
 }

@@ -59,6 +59,15 @@ esp_err_t motor_config_service_update_tmc(uint8_t motor_index,
                                           bool persist,
                                           config_update_result_t *result);
 
+/** Stage a pinout/backend change. Never applies live; requires reboot. */
+esp_err_t motor_config_service_update_pins(uint8_t motor_index,
+                                           uint32_t field_mask,
+                                           const motor_pins_t *values,
+                                           config_update_result_t *result);
+
+/** Persist, then restart after a short delay so the response can flush. */
+esp_err_t motor_config_service_request_reboot(void);
+
 #ifdef __cplusplus
 }
 #endif

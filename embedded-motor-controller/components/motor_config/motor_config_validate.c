@@ -13,9 +13,13 @@
 static motor_cfg_status_t gpio_check(int g, uint32_t *warn)
 {
     if (g < 0 || g > 48 || (g >= 22 && g <= 25)) return MOTOR_CFG_ERR_INVALID;
-    if (g >= 26 && g <= 32) return MOTOR_CFG_ERR_INVALID;
-    if (g >= 33 && g <= 37) return MOTOR_CFG_ERR_INVALID;
-    if (g == 0 || g == 3 || g == 45 || g == 46) return MOTOR_CFG_ERR_INVALID;
+    if (g >= 26 && g <= 32) return MOTOR_CFG_ERR_INVALID;   /* SPI flash: always off-limits */
+
+    /* 33..37 are consumed only by OCTAL PSRAM modules. Module-dependent, so warn
+       rather than reject. If you ever move to an R8/octal module, make this an error. */
+    if (g >= 33 && g <= 37) *warn |= MOTOR_CFG_WARN_PSRAM_GPIO;
+
+    if (g == 0 || g == 3 || g == 45 || g == 46) return MOTOR_CFG_ERR_INVALID; /* strapping */
     if (g == 19 || g == 20) *warn |= MOTOR_CFG_WARN_USB_GPIO;
     return MOTOR_CFG_OK;
 }
