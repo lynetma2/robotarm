@@ -242,6 +242,25 @@ static void handle_message(httpd_req_t *req, const char *msg)
             cJSON_AddBoolToObject(resp, "ok", true);
         }
 
+    } else if (strcmp(cmd, "get_pins") == 0) {
+        cJSON *jm = cJSON_GetObjectItem(root, "motor");
+        int motor = cJSON_IsNumber(jm) ? jm->valueint : 0;
+        motor_config_set_t cfg;
+        motor_config_service_get(&cfg);
+        motor_pins_t active;
+        bool ok = (motor >= 0 && motor < cfg.count);
+        cJSON_AddBoolToObject(resp, "ok", ok);
+        if (ok) {
+            cJSON_AddNumberToObject(resp, "motor", motor);
+            cJSON_AddItemToObject(resp, "desired", pins_to_json(&cfg.motor[motor].pins));
+            if (motor_config_service_get_active_pins((uint8_t)motor, &active) == ESP_OK) {
+                cJSON_AddItemToObject(resp, "active", pins_to_json(&active));
+            }
+            cJSON_AddBoolToObject(resp, "reboot_required", motor_config_service_reboot_required());
+        } else {
+            cJSON_AddStringToObject(resp, "error", "bad_motor");
+        }
+
     } else {
         cJSON_AddBoolToObject(resp, "ok", false);
         cJSON_AddStringToObject(resp, "error", "unknown_cmd");

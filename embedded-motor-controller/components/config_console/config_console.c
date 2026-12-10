@@ -13,6 +13,41 @@
 
 static const char *TAG = "cfg_console";
 
+
+static const char *backend_name(motion_backend_t b)
+{
+    return b == MOTION_BACKEND_STEPDIR ? "STEP/DIR" : "UART";
+}
+
+static int cmd_pins(int argc, char **argv)
+{
+    if (argc < 3) { printf("usage: config pins <motor>\n"); return 1; }
+    uint8_t m = (uint8_t)strtol(argv[2], NULL, 10);
+
+    motor_config_set_t cfg;
+    motor_config_service_get(&cfg);
+    if (m >= cfg.count) { printf("bad motor\n"); return 1; }
+
+    motor_pins_t active;
+    bool have_active = (motor_config_service_get_active_pins(m, &active) == ESP_OK);
+    const motor_pins_t *d = &cfg.motor[m].pins;
+
+    printf("Motor %u pinout (desired / active):\n", m);
+    printf("  backend   : %s / %s\n", backend_name(d->backend),
+           have_active ? backend_name(active.backend) : "?");
+    printf("  uart_port : %d / %d\n", d->uart_port, have_active ? active.uart_port : -1);
+    printf("  tx / rx   : %d %d / %d %d\n", d->tx_gpio, d->rx_gpio,
+           have_active ? active.tx_gpio : -1, have_active ? active.rx_gpio : -1);
+    printf("  en        : %d / %d\n", d->en_gpio, have_active ? active.en_gpio : -1);
+    printf("  step/dir  : %d %d / %d %d\n", d->step_gpio, d->dir_gpio,
+           have_active ? active.step_gpio : -1, have_active ? active.dir_gpio : -1);
+    printf("  baud      : %lu / %lu\n", (unsigned long)d->baud_rate,
+           have_active ? (unsigned long)active.baud_rate : 0UL);
+    printf("  node/Rs   : %u / %u mOhm\n", d->node_address, d->r_sense_mohm);
+    printf("  reboot required: %s\n", motor_config_service_reboot_required() ? "YES" : "no");
+    return 0;
+}
+
 // ---------- config get ----------
 static int cmd_get(int argc, char **argv)
 {
@@ -119,6 +154,7 @@ static int cmd_config(int argc, char **argv)
     if (strcmp(argv[1], "set") == 0)    return cmd_set(argc, argv);
     if (strcmp(argv[1], "commit") == 0) return cmd_commit(argc, argv);
     if (strcmp(argv[1], "reset") == 0)  return cmd_reset(argc, argv);
+    if (strcmp(argv[1], "pins") == 0)   return cmd_pins(argc, argv);
     printf("unknown subcommand: %s\n", argv[1]);
     return 1;
 }

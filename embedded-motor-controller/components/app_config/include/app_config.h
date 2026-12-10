@@ -27,6 +27,7 @@ typedef enum {
 // ============================================================
 #define HW_POT_ADC_UNIT       ADC_UNIT_1
 #define HW_POT_ADC_CHANNEL    ADC_CHANNEL_8   // GPIO 9
+#define HW_POT_GPIO 9   // ADC1_CH8
 
 // ============================================================
 // Onboard RGB LED (WS2812, ESP32-S3-DevKitC-1)

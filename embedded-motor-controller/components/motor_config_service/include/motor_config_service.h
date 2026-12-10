@@ -13,8 +13,14 @@ extern "C" {
 
 typedef struct {
     const config_store_t *store;
-    uint8_t default_motor_count; // board motor count; used only if no config in store
+    uint8_t default_motor_count;
+    void (*board_defaults)(motor_config_set_t *out);  // optional
+    const int *reserved_gpios;
+    size_t reserved_count;
 } motor_config_service_deps_t;
+
+esp_err_t motor_config_service_get_active_pins(uint8_t motor_index, motor_pins_t *out);
+bool      motor_config_service_reboot_required(void);
 
 /** Result of an update operation. */
 typedef struct {

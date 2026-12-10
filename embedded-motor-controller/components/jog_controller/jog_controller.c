@@ -113,19 +113,13 @@ esp_err_t jog_controller_init(void)
 {
     ESP_LOGI(TAG, "Initializing jog controller...");
 
-    ESP_ERROR_CHECK(motor_manager_init());
     ESP_ERROR_CHECK(rgb_led_init());
-
     rgb_led_set(s_profile_color[PROFILE_MOTOR_1][0],
                 s_profile_color[PROFILE_MOTOR_1][1],
                 s_profile_color[PROFILE_MOTOR_1][2]);
 
-    // Length 1: latest input wins (xQueueOverwrite requires length 1).
     s_input_q = xQueueCreate(1, sizeof(jog_input_state_t));
-    if (s_input_q == NULL) {
-        ESP_LOGE(TAG, "Failed to create input queue");
-        return ESP_ERR_NO_MEM;
-    }
+    if (s_input_q == NULL) return ESP_ERR_NO_MEM;
 
     ESP_LOGI(TAG, "Jog controller ready.");
     return ESP_OK;

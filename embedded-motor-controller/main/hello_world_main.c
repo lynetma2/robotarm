@@ -15,6 +15,7 @@
 #include "wifi_ap.h"
 #include "config_ws.h"
 #include "wifi_input.h"
+#include "board_profile.h"
 
 static const char *TAG = "main";
 
@@ -82,23 +83,31 @@ void app_main(void)
 
     ESP_ERROR_CHECK(local_hw_provider.init());
     ESP_ERROR_CHECK(wifi_input_provider.init());
-    ESP_ERROR_CHECK(jog_controller_init());
+
+    static int reserved[8];
+    size_t reserved_n = board_profile_reserved_gpios(reserved, 8);
 
     motor_config_service_deps_t svc_deps = {
         .store = &store,
         .default_motor_count = 2,
+        .board_defaults = board_profile_defaults,
+        .reserved_gpios = reserved,
+        .reserved_count = reserved_n,
     };
     ESP_ERROR_CHECK(motor_config_service_init(&svc_deps));
-    ESP_ERROR_CHECK(motor_config_service_apply_boot());
-    ESP_ERROR_CHECK(wifi_ap_init());
-    ESP_ERROR_CHECK(config_ws_init());
+    ESP_ERROR_CHECK(motor_config_service_apply_boot());   // motors come up from config
 
+    ESP_ERROR_CHECK(jog_controller_init());
     jog_controller_start();
     xTaskCreate(input_arbitrator_task, "arbitrator", 4096, NULL, 5, NULL);
 
-    // Start the serial config console
+    ESP_ERROR_CHECK(wifi_ap_init());
+    ESP_ERROR_CHECK(config_ws_init());
     ESP_ERROR_CHECK(config_console_init());
 
+    if (motor_config_service_reboot_required()) {
+        ESP_LOGW(TAG, "Stored pinout differs from active — reboot to apply.");
+    }
     ESP_LOGI(TAG, "System ready.");
 
     // Main thread can just idle or handle WiFi/OTA later

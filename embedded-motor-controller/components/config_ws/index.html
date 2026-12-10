@@ -74,6 +74,25 @@
         #log::-webkit-scrollbar-thumb{background:var(--line);border-radius:99px;}
         #log::-webkit-scrollbar-thumb:hover{background:var(--cyan);}
         .hint{font-size:11px;color:var(--dim);margin-top:10px;}
+
+        /* ---- wiring / pinout ---- */
+        .wiring{display:grid;gap:14px;grid-template-columns:1fr;}
+        @media(min-width:760px){.wiring{grid-template-columns:1fr 1fr;}}
+        .mtile{border:1px solid var(--line);border-radius:14px;padding:14px;
+            background:radial-gradient(120% 100% at 0% 0%, rgba(34,211,238,.07), transparent 60%),var(--panel2);}
+        .mhead{display:flex;align-items:center;gap:10px;margin-bottom:12px;}
+        .mhead svg{flex:0 0 auto;}
+        .mname{font-weight:700;letter-spacing:.5px;}
+        .badge{margin-left:auto;font-family:var(--mono);font-size:11px;padding:4px 9px;border-radius:999px;
+            border:1px solid var(--line);color:var(--cyan);}
+        .badge.sd{color:var(--amber);}
+        .pins{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+        .pin{background:#0a1017;border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center;}
+        .pin span{display:block;font-size:10px;letter-spacing:1px;color:var(--dim);}
+        .pin b{font-family:var(--mono);font-size:17px;color:var(--txt);}
+        .meta{margin-top:10px;font-family:var(--mono);font-size:11px;color:var(--dim);}
+        .pending{margin-top:10px;font-size:11px;color:var(--amber);}
+        .placeholder{color:var(--dim);font-size:12px;font-family:var(--mono);}
     </style>
 </head>
 <body>
@@ -121,6 +140,17 @@
     </div>
 
     <section class="card" style="margin-top:14px;">
+        <h2>Wiring</h2>
+        <div class="wiring" id="wiring">
+            <div class="placeholder">waiting for pinout…</div>
+        </div>
+        <div class="row" style="margin-top:12px;">
+            <button class="btn" onclick="refreshPins()">Refresh Pinout</button>
+        </div>
+        <div class="hint">Desired pinout is stored in NVS. Pin/backend changes take effect after a reboot.</div>
+    </section>
+
+    <section class="card" style="margin-top:14px;">
         <h2>Console</h2>
         <pre id="log"></pre>
     </section>
@@ -128,18 +158,32 @@
 
 <script>
     let ws, id=0, jogDir=0, jogTimer=null;
+    const pinState={};
     const $=s=>document.getElementById(s);
     const logEl=$('log');
     function log(s){logEl.textContent+=s+"\n";logEl.scrollTop=logEl.scrollHeight;}
 
     function connect(){
         ws=new WebSocket("ws://"+location.host+"/ws");
-        ws.onopen=()=>{$('dot').classList.add('on');$('status').textContent="connected";log("connected");send({cmd:'jog_info'},true);};
+        ws.onopen=()=>{
+            $('dot').classList.add('on');
+            $('status').textContent="connected";
+            log("connected");
+            send({cmd:'jog_info'},true);
+            refreshPins();
+        };
         ws.onclose=()=>{$('dot').classList.remove('on');$('status').textContent="disconnected";stopJog(true);setTimeout(connect,1500);};
         ws.onerror=()=>{$('status').textContent="error";};
         ws.onmessage=e=>{
             log("<< "+e.data);
-            try{const m=JSON.parse(e.data); if(m.max_speed){$('speed').max=m.max_speed;}}catch(_){}
+            try{
+                const m=JSON.parse(e.data);
+                if(m.max_speed){$('speed').max=m.max_speed;}
+                if(m.desired){
+                    pinState[m.motor]=m;
+                    renderWiring();
+                }
+            }catch(_){}
         };
     }
     function send(obj,quiet){
@@ -186,6 +230,45 @@
         b.classList.add('active');
         send({cmd:'set_profile',profile:b.dataset.p});
     });
+
+    /* ---- wiring / pinout ---- */
+    const MOTOR_SVG = `<svg width="34" height="34" viewBox="0 0 48 48" fill="none">
+      <rect x="7" y="7" width="34" height="34" rx="7" fill="#1b2534" stroke="#2b3b52"/>
+      <circle cx="24" cy="24" r="10" fill="#0e141c" stroke="#22d3ee" stroke-width="1.5"/>
+      <circle cx="24" cy="24" r="3.4" fill="#ffb020"/>
+      <circle cx="12" cy="12" r="1.7" fill="#3a4c66"/><circle cx="36" cy="12" r="1.7" fill="#3a4c66"/>
+      <circle cx="12" cy="36" r="1.7" fill="#3a4c66"/><circle cx="36" cy="36" r="1.7" fill="#3a4c66"/>
+    </svg>`;
+
+    function backendName(b){return b===0?"STEP/DIR":"UART";}
+    function pinCell(label,val){return `<div class="pin"><span>${label}</span><b>${val}</b></div>`;}
+
+    function renderMotor(m){
+        const d=m.desired, a=m.active;
+        const isSD=d.backend===0;
+        const changed = a && JSON.stringify(d)!==JSON.stringify(a);
+        return `<div class="mtile">
+          <div class="mhead">${MOTOR_SVG}<div class="mname">MOTOR ${m.motor+1}</div>
+            <div class="badge ${isSD?'sd':''}">${backendName(d.backend)}</div></div>
+          <div class="pins">
+            ${pinCell('TX',d.tx_gpio)}${pinCell('RX',d.rx_gpio)}${pinCell('EN',d.en_gpio)}
+            ${pinCell('STEP',d.step_gpio)}${pinCell('DIR',d.dir_gpio)}${pinCell('UART',d.uart_port)}
+          </div>
+          <div class="meta">${d.baud_rate} baud · node ${d.node_address} · Rs ${d.r_sense_mohm} mΩ</div>
+          ${changed?`<div class="pending">⚠ pending change — reboot to apply (active: ${backendName(a.backend)})</div>`:''}
+        </div>`;
+    }
+
+    function renderWiring(){
+        const tiles=[0,1].map(i=>pinState[i]?renderMotor(pinState[i]):'').join('');
+        $('wiring').innerHTML = tiles || '<div class="placeholder">waiting for pinout…</div>';
+    }
+
+    function refreshPins(){
+        send({cmd:'get_pins',motor:0},true);
+        send({cmd:'get_pins',motor:1},true);
+    }
+
     connect();
 </script>
 </body>
