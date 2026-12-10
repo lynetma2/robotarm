@@ -12,6 +12,26 @@
 
 static const char *TAG = "tmc2209_dev";
 
+#ifndef TMC2209_FCLK_HZ
+#define TMC2209_FCLK_HZ 12000000u   /* typical internal clock; override if needed */
+#endif
+
+static int32_t usteps_s_to_vactual(int32_t v_ext, uint16_t microsteps)
+{
+    if (microsteps == 0) microsteps = 256;
+
+    /* TMC2209 internal velocity uses 256 microsteps/fullstep.
+       v256 = v_ext * 256 / microsteps
+       VACTUAL = v256 * 2^24 / fCLK */
+    int64_t num = (int64_t)v_ext * 256 * 16777216LL;
+    int64_t den = (int64_t)microsteps * TMC2209_FCLK_HZ;
+    int64_t vact = (num >= 0) ? (num + den / 2) / den : (num - den / 2) / den;
+
+    if (vact >  8388607) vact =  8388607;
+    if (vact < -8388608) vact = -8388608;
+    return (int32_t)vact;
+}
+
 // ============================================================
 // Internal Helpers: Current Calculation
 // ============================================================
@@ -143,6 +163,7 @@ esp_err_t tmc2209_init(tmc2209_dev_t *dev, const tmc2209_config_t *config)
     dev->enable_active_high = config->enable_active_high;
     dev->stepdir_cfg = config->stepdir;
     dev->internal_running = false;
+    dev->microsteps = 0;   /* must be set via tmc2209_set_microsteps() before UART motion */
 
     // Hold STEP/DIR at a safe idle level so they can never float
     stepdir_pins_idle(dev);
@@ -367,6 +388,7 @@ esp_err_t tmc2209_set_microsteps(tmc2209_dev_t *dev, uint16_t microsteps)
     // Write the MRES field in the CHOPCONF register
     // The vendor library handles the read-modify-write automatically
     tmc2209_fieldWrite(dev->ic_id, TMC2209_MRES_FIELD, mres_val);
+    dev->microsteps = microsteps;
 
     xSemaphoreGive(dev->mutex);
 
@@ -543,8 +565,11 @@ esp_err_t tmc2209_set_internal_velocity(tmc2209_dev_t *dev, int32_t velocity)
                 return ESP_ERR_TIMEOUT;
             }
         }
-        tmc2209_writeRegister(dev->ic_id, TMC2209_VACTUAL, (uint32_t)velocity);
-        if (dev->mutex != NULL) {
+        if (dev->microsteps == 0) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        int32_t vact = usteps_s_to_vactual(velocity, dev->microsteps);
+        tmc2209_writeRegister(dev->ic_id, TMC2209_VACTUAL, (uint32_t)vact);        if (dev->mutex != NULL) {
             xSemaphoreGive(dev->mutex);
         }
     }
@@ -570,8 +595,12 @@ esp_err_t tmc2209_start_internal_motion(tmc2209_dev_t *dev)
     }
 
     // Write the stored velocity to VACTUAL.
-    tmc2209_writeRegister(dev->ic_id, TMC2209_VACTUAL, (uint32_t)dev->internal_velocity);
-
+    if (dev->microsteps == 0) {
+        xSemaphoreGive(dev->mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+    int32_t vact = usteps_s_to_vactual(dev->internal_velocity, dev->microsteps);
+    tmc2209_writeRegister(dev->ic_id, TMC2209_VACTUAL, (uint32_t)vact);
     dev->internal_running = true;
 
     xSemaphoreGive(dev->mutex);

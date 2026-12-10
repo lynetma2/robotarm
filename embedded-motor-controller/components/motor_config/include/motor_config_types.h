@@ -11,19 +11,21 @@
 extern "C" {
 #endif
 
-#define MOTOR_CONFIG_SCHEMA_VERSION 1u
-#define MOTOR_CONFIG_MAX_MOTORS     4u   /* storage capacity, NOT board truth */
+#define MOTOR_CONFIG_SCHEMA_VERSION 2u
+#define MOTOR_CONFIG_MAX_MOTORS     4u
 #define MOTOR_GPIO_UNSET            (-1)
+
+#define MOTOR_MECH_DEFAULT_FULL_STEPS 200u
+#define MOTOR_MECH_DEFAULT_GEAR_RATIO 1.0f
 
 typedef enum {
     MOTOR_CFG_OK = 0,
-    MOTOR_CFG_ERR_ARG,      /* NULL pointer / bad argument */
-    MOTOR_CFG_ERR_INVALID,  /* fields rejected; see masks */
-    MOTOR_CFG_ERR_SCHEMA,   /* unknown schema_version */
-    MOTOR_CFG_ERR_COUNT,    /* motor count outside 1..MAX */
+    MOTOR_CFG_ERR_ARG,
+    MOTOR_CFG_ERR_INVALID,
+    MOTOR_CFG_ERR_SCHEMA,
+    MOTOR_CFG_ERR_COUNT,
 } motor_cfg_status_t;
 
-/* ---- Concern 1: chip registers ---- */
 typedef enum {
     TMC_F_RUN_CURRENT  = 1u << 0,
     TMC_F_HOLD_CURRENT = 1u << 1,
@@ -36,26 +38,29 @@ typedef enum {
 
 typedef struct {
     uint16_t run_current_ma;
-    uint16_t hold_current_ma;   /* 0 = freewheel when stopped, allowed */
-    uint8_t  hold_delay;        /* IHOLDDELAY, 4-bit field */
-    uint16_t microsteps;        /* 1,2,4,...,256 */
+    uint16_t hold_current_ma;
+    uint8_t  hold_delay;
+    uint16_t microsteps;
     bool     stealthchop;
-    uint32_t tpwmthrs;          /* 20-bit field */
+    uint32_t tpwmthrs;
     bool     dir_invert;
 } tmc_settings_t;
 
-/* ---- Concern 2: application policy ---- */
 typedef enum {
     LIM_F_MAX_SPEED = 1u << 0,
     LIM_F_ACCEL     = 1u << 1,
 } limits_field_t;
+
+typedef enum {
+    MECH_F_FULL_STEPS = 1u << 0,
+    MECH_F_GEAR_RATIO = 1u << 1,
+} mech_field_t;
 
 typedef struct {
     int32_t max_speed_usteps_s;
     int32_t accel_usteps_s2;
 } motion_limits_t;
 
-/* ---- Concern 3: board wiring ---- */
 typedef enum {
     MOTION_BACKEND_STEPDIR = 0,
     MOTION_BACKEND_UART    = 1,
@@ -75,41 +80,45 @@ typedef enum {
 } pins_field_t;
 
 typedef struct {
-    int8_t   uart_port;         /* 0..2 on ESP32-S3 */
+    int8_t   uart_port;
     int8_t   tx_gpio, rx_gpio, en_gpio, step_gpio, dir_gpio;
     uint32_t baud_rate;
-    uint8_t  node_address;      /* TMC2209: 0..3 */
-    uint16_t r_sense_mohm;      /* physical board property */
+    uint8_t  node_address;
+    uint16_t r_sense_mohm;
     motion_backend_t backend;
 } motor_pins_t;
 
-/* ---- The unit: ONE motor under test. No identity, no count. ---- */
+/* New in schema v2 */
 typedef struct {
-    tmc_settings_t  tmc;
-    motion_limits_t limits;
-    motor_pins_t    pins;
+    uint16_t full_steps_per_rev;   /* 200 = 1.8 deg */
+    float    gear_ratio;           /* 1.0 = direct drive; 5.0 = 5:1 reduction */
+} motor_mechanics_t;
+
+typedef struct {
+    tmc_settings_t   tmc;
+    motion_limits_t  limits;
+    motor_pins_t     pins;
+    motor_mechanics_t mechanics;   /* new */
 } motor_config_t;
 
-/* ---- The persisted document: a collection + storage metadata ---- */
 typedef struct {
     uint32_t       schema_version;
-    uint32_t       revision;      /* ++ per accepted commit (service layer) */
-    uint8_t        count;         /* how many motors this bench describes */
+    uint32_t       revision;
+    uint8_t        count;
     motor_config_t motor[MOTOR_CONFIG_MAX_MOTORS];
 } motor_config_set_t;
 
-/* ---- Validation results ---- */
 typedef enum {
-    MOTOR_CFG_WARN_USB_GPIO = 1u << 0,  /* GPIO 19/20 = USB-Serial-JTAG */
-    MOTOR_CFG_WARN_UART0    = 1u << 1,  /* UART0 is usually the console */
-    MOTOR_CFG_WARN_PSRAM_GPIO = 1u << 2,   // 33..37: only reserved on octal-PSRAM modules
+    MOTOR_CFG_WARN_USB_GPIO   = 1u << 0,
+    MOTOR_CFG_WARN_UART0      = 1u << 1,
+    MOTOR_CFG_WARN_PSRAM_GPIO = 1u << 2,
 } motor_cfg_warning_t;
 
 typedef struct {
-    uint32_t tmc_rejected;     /* tmc_field_t mask */
-    uint32_t limits_rejected;  /* limits_field_t mask */
-    uint32_t pins_rejected;    /* pins_field_t mask */
-    uint32_t warnings;         /* motor_cfg_warning_t mask */
+    uint32_t tmc_rejected;
+    uint32_t limits_rejected;
+    uint32_t pins_rejected;
+    uint32_t warnings;
 } motor_cfg_motor_report_t;
 
 typedef struct {
@@ -118,7 +127,7 @@ typedef struct {
     bool                     count_ok;
     uint8_t                  count;
     motor_cfg_motor_report_t motor[MOTOR_CONFIG_MAX_MOTORS];
-    uint32_t                 warnings;   /* OR of all per-motor warnings */
+    uint32_t                 warnings;
 } motor_cfg_set_report_t;
 
 #ifdef __cplusplus

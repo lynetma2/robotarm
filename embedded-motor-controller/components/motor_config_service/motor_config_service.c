@@ -164,6 +164,49 @@ esp_err_t motor_config_service_update_tmc(uint8_t motor_index, uint32_t field_ma
     return result->status;
 }
 
+esp_err_t motor_config_service_update_mechanics(uint8_t motor_index, uint32_t field_mask,
+                                                const motor_mechanics_t *values,
+                                                config_update_result_t *result)
+{
+    if (result == NULL || values == NULL) return ESP_ERR_INVALID_ARG;
+    memset(result, 0, sizeof(*result));
+
+    if (motor_index >= s_config.count || field_mask == 0) {
+        result->status = ESP_ERR_INVALID_ARG;
+        return result->status;
+    }
+
+    motor_config_set_t candidate = s_config;
+    motor_mechanics_t *m = &candidate.motor[motor_index].mechanics;
+
+    if (field_mask & MECH_F_FULL_STEPS) m->full_steps_per_rev = values->full_steps_per_rev;
+    if (field_mask & MECH_F_GEAR_RATIO) m->gear_ratio         = values->gear_ratio;
+
+    if (m->full_steps_per_rev == 0 || m->full_steps_per_rev > 4096 ||
+        m->gear_ratio <= 0.0f || m->gear_ratio > 1000.0f) {
+        ESP_LOGW(TAG, "Rejected mechanics: steps/rev=%u gear=%.3f",
+                 m->full_steps_per_rev, (double)m->gear_ratio);
+        result->status = ESP_ERR_INVALID_ARG;
+        return result->status;
+        }
+
+    motor_cfg_set_report_t rep;
+    if (motor_cfg_validate_set(&candidate, s_reserved, s_reserved_count, &rep) != MOTOR_CFG_OK) {
+        result->status = ESP_ERR_INVALID_ARG;
+        return result->status;
+    }
+
+    s_config = candidate;
+    s_config.revision++;
+    result->new_revision = s_config.revision;
+    result->reboot_required = motor_config_service_reboot_required();
+    result->status = motor_config_service_commit();
+
+    ESP_LOGI(TAG, "Mechanics staged for motor %u (rev %lu)",
+             motor_index, (unsigned long)s_config.revision);
+    return result->status;
+}
+
 esp_err_t motor_config_service_update_pins(uint8_t motor_index, uint32_t field_mask,
                                            const motor_pins_t *values,
                                            config_update_result_t *result)

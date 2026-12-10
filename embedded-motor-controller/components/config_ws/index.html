@@ -45,7 +45,9 @@
         .seg.small button{padding:7px 0;font-size:12px;letter-spacing:1px;}
         .seg.small button.active{background:var(--cyan);}
         .speedrow{display:flex;align-items:center;gap:12px;margin-bottom:6px;}
-        .readout{font-family:var(--mono);font-size:22px;color:var(--amber);min-width:110px;text-align:right;}
+        .readout{min-width:120px;text-align:right;}
+        .readout .big{font-family:var(--mono);font-size:22px;color:var(--amber);display:block;line-height:1.1;}
+        .readout .rpm{font-family:var(--mono);font-size:14px;color:var(--cyan);display:block;margin-top:4px;}
         .readout small{display:block;font-size:10px;color:var(--dim);letter-spacing:1px;}
         input[type=range]{flex:1;appearance:none;height:8px;border-radius:99px;background:linear-gradient(90deg,var(--amber),var(--cyan));outline:none;}
         input[type=range]::-webkit-slider-thumb{appearance:none;width:24px;height:24px;border-radius:50%;
@@ -95,6 +97,7 @@
             border:1px solid var(--line);color:var(--cyan);}
         .badge.sd{color:var(--amber);}
         .pins{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+        .pins.two{grid-template-columns:repeat(2,1fr);}
         .pin{background:#0a1017;border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center;}
         .pin span{display:block;font-size:10px;letter-spacing:1px;color:var(--dim);}
         .pin b{font-family:var(--mono);font-size:17px;color:var(--txt);}
@@ -102,7 +105,10 @@
             color:var(--txt);font-family:var(--mono);font-size:17px;text-align:center;}
         .pin input:focus{color:var(--cyan);}
         .pin.dirty{border-color:var(--amber);}
-        .meta{margin-top:10px;font-family:var(--mono);font-size:11px;color:var(--dim);}
+        .subhead{margin:12px 0 6px;font-size:10px;letter-spacing:2px;color:var(--dim);text-transform:uppercase;}
+        .derived{margin-top:10px;font-family:var(--mono);font-size:11px;color:var(--cyan);line-height:1.7;}
+        .derived em{color:var(--dim);font-style:normal;}
+        .meta{margin-top:8px;font-family:var(--mono);font-size:11px;color:var(--dim);}
         .pending{margin-top:10px;font-size:11px;color:var(--amber);}
         .placeholder{color:var(--dim);font-size:12px;font-family:var(--mono);}
 
@@ -151,7 +157,10 @@
             </div>
             <div class="speedrow">
                 <input type="range" id="speed" min="0" max="20000" step="100" value="4000">
-                <div class="readout"><span id="speedval">4000</span><small>µSTEPS/S</small></div>
+                <div class="readout">
+                    <span class="big" id="speedval">4000</span><small>µSTEPS/S</small>
+                    <span class="rpm" id="rpmval">—</span><small id="rpmlabel">RPM</small>
+                </div>
             </div>
             <div class="jogbtns">
                 <button class="jog ccw" id="ccw">◀ CCW</button>
@@ -168,13 +177,14 @@
                 <button class="btn" onclick="send({cmd:'get_config'})">Get Config</button>
                 <button class="btn" onclick="send({cmd:'get_state',motor:0})">State 0</button>
                 <button class="btn" onclick="send({cmd:'get_state',motor:1})">State 1</button>
-                <button class="btn warn" onclick="send({cmd:'reset'})">Reset</button>
+                <button class="btn warn" onclick="doReset()">Reset</button>
             </div>
             <div class="field"><label>Motor</label><input id="motor" type="number" value="0" min="0" max="1"></div>
             <div class="field"><label>Run mA</label><input id="run" type="number" value="800">
                 <button class="btn" onclick="setField('run_current_ma','run')">Set</button></div>
             <div class="field"><label>µsteps</label><input id="usteps" type="number" value="16">
                 <button class="btn" onclick="setField('microsteps','usteps')">Set</button></div>
+            <div class="hint" id="cfgsummary">mechanics: —</div>
         </section>
     </div>
 
@@ -185,6 +195,7 @@
         </div>
         <div class="row" style="margin-top:12px;">
             <button class="btn" onclick="refreshPins()">Refresh Pinout</button>
+            <button class="btn" onclick="send({cmd:'get_config'},true)">Refresh Mechanics</button>
         </div>
         <div class="hint">Edits are staged to NVS, never applied live. Reboot to activate a new pinout or backend.</div>
     </section>
@@ -206,9 +217,9 @@
 </div>
 
 <script>
-    let ws, id=0, jogDir=0, jogTimer=null;
+    let ws, id=0, jogDir=0, jogTimer=null, activeProfile='m1';
     let rebooting=false, rebootStart=0, rebootTick=null, rebootPending=false;
-    const pinState={}, pinEdit={}, pinDirty={}, pending={};
+    const pinState={}, pinEdit={}, pinDirty={}, pending={}, cfgState={};
     const $=s=>document.getElementById(s);
     const logEl=$('log');
     function log(s){logEl.textContent+=s+"\n";logEl.scrollTop=logEl.scrollHeight;}
@@ -221,6 +232,7 @@
             if(rebooting) exitRebooting();
             log("connected");
             send({cmd:'jog_info'},true);
+            send({cmd:'get_config'},true);
             refreshPins();
         };
         ws.onclose=()=>{
@@ -236,9 +248,15 @@
                 const m=JSON.parse(e.data);
                 if(m.max_speed){$('speed').max=m.max_speed;}
                 if(typeof m.reboot_required==='boolean') setRebootPending(m.reboot_required);
+                if(m.config && m.config.motors){
+                    m.config.motors.forEach(mo=>{ cfgState[mo.index]=mo; });
+                    updateCfgSummary();
+                    updateRpm();
+                    renderWiring();
+                }
                 if(m.desired){
                     pinState[m.motor]=m;
-                    if(!pinDirty[m.motor]) pinEdit[m.motor]={...m.desired};
+                    if(!pinDirty[m.motor]) pinEdit[m.motor]=editFrom(m);
                     renderWiring();
                 }
                 const cb=pending[m.id];
@@ -255,7 +273,13 @@
     }
     function setField(key,inputId){
         const f={}; f[key]=+$(inputId).value;
-        send({cmd:'update_tmc',motor:+$('motor').value,fields:f,apply_now:true,persist:true});
+        send({cmd:'update_tmc',motor:+$('motor').value,fields:f,apply_now:true,persist:true},false,()=>{
+            send({cmd:'get_config'},true);
+        });
+    }
+    function doReset(){
+        if(!confirm("Reset all config to board defaults?"))return;
+        send({cmd:'reset'},false,()=>{ send({cmd:'get_config'},true); refreshPins(); });
     }
 
     /* ---- hold-to-jog with heartbeat ---- */
@@ -284,15 +308,52 @@
     $('stop').addEventListener('click',()=>stopJog());
     window.addEventListener('blur',()=>stopJog());
     document.addEventListener('visibilitychange',()=>{if(document.hidden)stopJog();});
-    $('speed').addEventListener('input',()=>{$('speedval').textContent=speed(); if(jogDir)pushJog();});
+    $('speed').addEventListener('input',()=>{
+        $('speedval').textContent=speed();
+        updateRpm();
+        if(jogDir)pushJog();
+    });
 
     /* ---- profile selector ---- */
     $('profile').addEventListener('click',e=>{
         const b=e.target.closest('button'); if(!b)return;
         [...$('profile').children].forEach(x=>x.classList.remove('active'));
         b.classList.add('active');
-        send({cmd:'set_profile',profile:b.dataset.p});
+        activeProfile=b.dataset.p;
+        updateRpm();
+        send({cmd:'set_profile',profile:activeProfile});
     });
+
+    /* ---- derived units ---- */
+    function mechOf(mi){
+        const c=cfgState[mi];
+        const ms = c ? c.tmc.microsteps : (pinState[mi] ? 16 : 16);
+        const fs = c && c.mechanics ? c.mechanics.full_steps_per_rev : 200;
+        const gr = c && c.mechanics ? c.mechanics.gear_ratio : 1;
+        return {ms:ms||16, fs:fs||200, gr:gr||1};
+    }
+    function rpmOf(mi,v){
+        const m=mechOf(mi);
+        return v*60/(m.ms*m.fs*m.gr);
+    }
+    function updateRpm(){
+        const v=speed();
+        if(activeProfile==='both'){
+            $('rpmval').textContent = rpmOf(0,v).toFixed(1)+" / "+rpmOf(1,v).toFixed(1);
+            $('rpmlabel').textContent="RPM M1 / M2";
+        }else{
+            const mi = activeProfile==='m2' ? 1 : 0;
+            $('rpmval').textContent = rpmOf(mi,v).toFixed(1);
+            $('rpmlabel').textContent = "RPM M"+(mi+1);
+        }
+    }
+    function updateCfgSummary(){
+        const parts=[0,1].filter(i=>cfgState[i]).map(i=>{
+            const m=mechOf(i);
+            return "M"+(i+1)+": "+m.ms+" µstep · "+m.fs+" steps/rev · "+m.gr+":1";
+        });
+        $('cfgsummary').textContent = parts.length ? parts.join("   |   ") : "mechanics: —";
+    }
 
     /* ---- wiring / pinout ---- */
     const MOTOR_SVG = `<svg width="34" height="34" viewBox="0 0 48 48" fill="none">
@@ -305,20 +366,46 @@
 
     const PIN_KEYS=['uart_port','tx_gpio','rx_gpio','en_gpio','step_gpio','dir_gpio',
         'baud_rate','node_address','r_sense_mohm','backend'];
+    const MECH_KEYS=['full_steps_per_rev','gear_ratio'];
+    const EDIT_KEYS=PIN_KEYS.concat(MECH_KEYS);
 
+    function editFrom(m){
+        const e={};
+        PIN_KEYS.forEach(k=>e[k]=m.desired[k]);
+        const c=cfgState[m.motor];
+        const mech = c && c.mechanics ? c.mechanics : {full_steps_per_rev:200,gear_ratio:1};
+        MECH_KEYS.forEach(k=>e[k]=mech[k]);
+        return e;
+    }
     function backendName(b){return b===0?"STEP/DIR":"UART";}
 
-    function pinInput(mi,k,label){
+    function cell(mi,k,label,step){
         const e=pinEdit[mi];
-        const dirty = pinState[mi] && e[k]!==pinState[mi].desired[k];
+        const base=baseOf(mi);
+        const dirty = base && e[k]!==base[k];
+        const st = step ? ` step="${step}"` : '';
         return `<div class="pin ${dirty?'dirty':''}"><span>${label}</span>
-          <input type="number" value="${e[k]}" data-m="${mi}" data-k="${k}"></div>`;
+          <input type="number"${st} value="${e[k]}" data-m="${mi}" data-k="${k}"></div>`;
+    }
+    function baseOf(mi){
+        if(!pinState[mi]) return null;
+        const b={};
+        PIN_KEYS.forEach(k=>b[k]=pinState[mi].desired[k]);
+        const c=cfgState[mi];
+        const mech = c && c.mechanics ? c.mechanics : {full_steps_per_rev:200,gear_ratio:1};
+        MECH_KEYS.forEach(k=>b[k]=mech[k]);
+        return b;
     }
 
     function renderMotor(m){
-        const mi=m.motor, d=m.desired, a=m.active, e=pinEdit[mi]||d;
+        const mi=m.motor, d=m.desired, a=m.active;
+        if(!pinEdit[mi]) pinEdit[mi]=editFrom(m);
+        const e=pinEdit[mi];
         const dirty=!!pinDirty[mi];
         const changed = a && JSON.stringify(d)!==JSON.stringify(a);
+        const mech=mechOf(mi);
+        const maxv = cfgState[mi] ? cfgState[mi].limits.max_speed_usteps_s : 20000;
+        const angle=(360/(mech.ms*mech.fs)).toFixed(4);
         return `<div class="mtile">
           <div class="mhead">${MOTOR_SVG}<div class="mname">MOTOR ${mi+1}</div>
             <div class="badge ${a&&a.backend===0?'sd':''}">${a?backendName(a.backend):'—'} active</div></div>
@@ -327,12 +414,22 @@
             <button data-b="1" class="${e.backend===1?'active':''}">UART</button>
           </div>
           <div class="pins">
-            ${pinInput(mi,'tx_gpio','TX')}${pinInput(mi,'rx_gpio','RX')}${pinInput(mi,'en_gpio','EN')}
-            ${pinInput(mi,'step_gpio','STEP')}${pinInput(mi,'dir_gpio','DIR')}${pinInput(mi,'uart_port','UART')}
+            ${cell(mi,'tx_gpio','TX')}${cell(mi,'rx_gpio','RX')}${cell(mi,'en_gpio','EN')}
+            ${cell(mi,'step_gpio','STEP')}${cell(mi,'dir_gpio','DIR')}${cell(mi,'uart_port','UART')}
           </div>
           <div class="pins" style="margin-top:8px;">
-            ${pinInput(mi,'baud_rate','BAUD')}${pinInput(mi,'node_address','NODE')}${pinInput(mi,'r_sense_mohm','RSENSE')}
+            ${cell(mi,'baud_rate','BAUD')}${cell(mi,'node_address','NODE')}${cell(mi,'r_sense_mohm','RSENSE')}
           </div>
+          <div class="subhead">Mechanics</div>
+          <div class="pins two">
+            ${cell(mi,'full_steps_per_rev','STEPS/REV')}${cell(mi,'gear_ratio','GEAR','0.01')}
+          </div>
+          <div class="derived">
+            ${angle}° <em>per µstep</em><br>
+            ${rpmOf(mi,maxv).toFixed(1)} RPM <em>at max ${maxv} µsteps/s</em><br>
+            ${(maxv/mech.ms).toFixed(0)} full steps/s <em>at max</em>
+          </div>
+          <div class="meta">${d.baud_rate} baud · node ${d.node_address} · Rs ${d.r_sense_mohm} mΩ</div>
           <div class="row" style="margin-top:12px;">
             <button id="stage-${mi}" class="btn primary" onclick="stagePins(${mi})" ${dirty?'':'disabled'}>Stage changes</button>
             <button class="btn" onclick="resetEdit(${mi})">Revert</button>
@@ -353,20 +450,20 @@
 
     function resetEdit(mi){
         if(!pinState[mi])return;
-        pinEdit[mi]={...pinState[mi].desired};
+        pinEdit[mi]=editFrom(pinState[mi]);
         pinDirty[mi]=false;
         renderWiring();
     }
 
     function stagePins(mi){
-        const d=pinState[mi].desired, e=pinEdit[mi];
+        const base=baseOf(mi), e=pinEdit[mi];
         const fields={};
-        PIN_KEYS.forEach(k=>{ if(e[k]!==d[k]) fields[k]=e[k]; });
+        EDIT_KEYS.forEach(k=>{ if(e[k]!==base[k]) fields[k]=e[k]; });
         if(!Object.keys(fields).length){ log("no changes to stage"); return; }
         send({cmd:'set_pins',motor:mi,fields:fields},false,(r)=>{
             if(r.ok){
                 pinDirty[mi]=false;
-                log("staged — reboot to apply");
+                log(r.reboot_required ? "staged — reboot to apply" : "staged — active now");                send({cmd:'get_config'},true);
                 refreshPins();
             }else{
                 log("stage FAILED: "+(r.error||"")+" rejected=0x"+(r.rejected_fields||0).toString(16));
@@ -379,9 +476,9 @@
         if(el.tagName!=='INPUT')return;
         const mi=+el.dataset.m, k=el.dataset.k;
         pinEdit[mi][k]=+el.value;
-        const d=pinState[mi].desired;
-        pinDirty[mi]=PIN_KEYS.some(x=>pinEdit[mi][x]!==d[x]);
-        el.parentElement.classList.toggle('dirty', pinEdit[mi][k]!==d[k]);
+        const base=baseOf(mi);
+        pinDirty[mi]=EDIT_KEYS.some(x=>pinEdit[mi][x]!==base[x]);
+        el.parentElement.classList.toggle('dirty', pinEdit[mi][k]!==base[k]);
         const btn=$('stage-'+mi); if(btn) btn.disabled=!pinDirty[mi];
     });
 
@@ -389,8 +486,8 @@
         const b=e.target.closest('button[data-b]'); if(!b)return;
         const mi=+b.parentElement.dataset.backend;
         pinEdit[mi].backend=+b.dataset.b;
-        const d=pinState[mi].desired;
-        pinDirty[mi]=PIN_KEYS.some(x=>pinEdit[mi][x]!==d[x]);
+        const base=baseOf(mi);
+        pinDirty[mi]=EDIT_KEYS.some(x=>pinEdit[mi][x]!==base[x]);
         renderWiring();
     });
 
@@ -399,7 +496,6 @@
         rebootPending=!!v;
         $('rebootbar').style.display = rebootPending ? 'flex' : 'none';
     }
-
     function enterRebooting(){
         if(rebooting)return;
         rebooting=true; rebootStart=Date.now();
@@ -413,7 +509,6 @@
             $('rebootelapsed').textContent=((Date.now()-rebootStart)/1000).toFixed(0)+"s";
         },250);
     }
-
     function exitRebooting(){
         rebooting=false;
         document.body.classList.remove('rebooting');
@@ -422,7 +517,6 @@
         setRebootPending(false);
         log("controller back online");
     }
-
     function doReboot(){
         if(!confirm("Reboot the controller now? Motors will stop."))return;
         stopJog();
@@ -430,6 +524,7 @@
         setTimeout(()=>{ if(!rebooting) enterRebooting(); },1200);
     }
 
+    updateRpm();
     connect();
 </script>
 </body>

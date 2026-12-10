@@ -92,6 +92,7 @@ typedef struct {
     tmc2209_stepdir_config_t stepdir_cfg;
     tmc2209_stepdir_t *stepdir;     // Private pulse-engine handle (NULL until stepdir_init)
     SemaphoreHandle_t mutex;
+    uint16_t microsteps;   /* configured external microsteps/fullstep */
 } tmc2209_dev_t;
 
 // ============================================================

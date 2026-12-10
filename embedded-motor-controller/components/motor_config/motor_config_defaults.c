@@ -14,6 +14,10 @@ void motor_cfg_defaults_motor(motor_config_t *out)
         .microsteps = 16, .stealthchop = false, .tpwmthrs = 0, .dir_invert = false,
     };
     out->limits = (motion_limits_t){ .max_speed_usteps_s = 16000, .accel_usteps_s2 = 8000 };
+    out->mechanics = (motor_mechanics_t){
+        .full_steps_per_rev = MOTOR_MECH_DEFAULT_FULL_STEPS,
+        .gear_ratio = MOTOR_MECH_DEFAULT_GEAR_RATIO,
+    };
 
     motor_pins_t *p = &out->pins;
     p->uart_port = MOTOR_GPIO_UNSET;
