@@ -11,6 +11,7 @@
 #include "motor_config_types.h"
 #include <string.h>
 #include <stdlib.h>
+#include "wifi_input.h"
 
 static const char *TAG = "config_ws";
 
@@ -209,6 +210,37 @@ static void handle_message(httpd_req_t *req, const char *msg)
         esp_err_t err = motor_config_service_reset_defaults();
         cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
         if (err != ESP_OK) cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+
+    } else if (strcmp(cmd, "jog") == 0) {
+        cJSON *js = cJSON_GetObjectItem(root, "speed");
+        int32_t sp = cJSON_IsNumber(js) ? (int32_t)js->valuedouble : 0;
+        esp_err_t err = wifi_input_jog(sp);
+        cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+        if (err != ESP_OK) cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+
+    } else if (strcmp(cmd, "jog_stop") == 0) {
+        wifi_input_stop();
+        cJSON_AddBoolToObject(resp, "ok", true);
+
+    } else if (strcmp(cmd, "jog_info") == 0) {
+        cJSON_AddBoolToObject(resp, "ok", true);
+        cJSON_AddNumberToObject(resp, "max_speed", wifi_input_max_speed());
+
+    } else if (strcmp(cmd, "set_profile") == 0) {
+        cJSON *jp = cJSON_GetObjectItem(root, "profile");
+        const char *p = cJSON_IsString(jp) ? jp->valuestring : "";
+        input_profile_cmd_t pc = INPUT_PROFILE_NONE;
+        if      (strcmp(p, "m1") == 0)    pc = INPUT_PROFILE_M1;
+        else if (strcmp(p, "m2") == 0)    pc = INPUT_PROFILE_M2;
+        else if (strcmp(p, "both") == 0)  pc = INPUT_PROFILE_BOTH;
+        else if (strcmp(p, "cycle") == 0) pc = INPUT_PROFILE_CYCLE;
+        if (pc == INPUT_PROFILE_NONE) {
+            cJSON_AddBoolToObject(resp, "ok", false);
+            cJSON_AddStringToObject(resp, "error", "bad_profile");
+        } else {
+            wifi_input_request_profile(pc);
+            cJSON_AddBoolToObject(resp, "ok", true);
+        }
 
     } else {
         cJSON_AddBoolToObject(resp, "ok", false);

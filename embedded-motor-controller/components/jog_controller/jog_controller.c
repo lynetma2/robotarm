@@ -51,9 +51,19 @@ static void apply_to_motors(int32_t speed)
     }
 }
 
-// ============================================================
-// Single control task: receive input -> profile -> ramp -> apply
-// ============================================================
+static void apply_profile(jog_profile_t p)
+{
+    if (p == s_profile) return;
+    s_profile = p;
+    s_current_speed = 0; // safety ramp reset
+    rgb_led_set(s_profile_color[s_profile][0],
+                s_profile_color[s_profile][1],
+                s_profile_color[s_profile][2]);
+    ESP_LOGI(TAG, "Profile -> %s",
+        s_profile == PROFILE_MOTOR_1 ? "Motor 1" :
+        s_profile == PROFILE_MOTOR_2 ? "Motor 2" : "BOTH");
+}
+
 static void jog_task(void *arg)
 {
     const float dt = 1.0f / JOG_TASK_RATE_HZ;
@@ -73,15 +83,12 @@ static void jog_task(void *arg)
         }
 
         // 1. Profile change
-        if (input.profile_cmd == INPUT_PROFILE_CYCLE) {
-            s_profile = (s_profile + 1) % PROFILE_COUNT;
-            s_current_speed = 0; // safety ramp reset
-            rgb_led_set(s_profile_color[s_profile][0],
-                        s_profile_color[s_profile][1],
-                        s_profile_color[s_profile][2]);
-            ESP_LOGI(TAG, "Profile -> %s",
-                s_profile == PROFILE_MOTOR_1 ? "Motor 1" :
-                s_profile == PROFILE_MOTOR_2 ? "Motor 2" : "BOTH");
+        switch (input.profile_cmd) {
+            case INPUT_PROFILE_CYCLE: apply_profile((s_profile + 1) % PROFILE_COUNT); break;
+            case INPUT_PROFILE_M1:    apply_profile(PROFILE_MOTOR_1); break;
+            case INPUT_PROFILE_M2:    apply_profile(PROFILE_MOTOR_2); break;
+            case INPUT_PROFILE_BOTH:  apply_profile(PROFILE_BOTH);    break;
+            default: break;
         }
 
         // 2. Ramp toward target

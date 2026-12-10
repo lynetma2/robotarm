@@ -1,71 +1,191 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Motor Bench Config</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Motor Bench</title>
     <style>
-        body { font-family: sans-serif; margin: 12px; }
-        button { margin: 4px 4px 4px 0; padding: 8px 12px; }
-        input { width: 90px; padding: 6px; margin: 2px; }
-        #log { background:#111; color:#0f0; padding:10px; height:300px;
-            overflow:auto; white-space:pre-wrap; font-family:monospace; }
-        .row { margin: 8px 0; }
-        #status { font-weight: bold; }
+        :root{
+            --bg:#0b0f14; --panel:#121821; --panel2:#0e141c; --line:#223041;
+            --txt:#e6edf3; --dim:#8b9bb0;
+            --amber:#ffb020; --cyan:#22d3ee; --red:#ff4d5e; --green:#34d399; --violet:#a78bfa;
+            --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+        }
+        *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+        body{
+            margin:0; color:var(--txt); font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+            background:
+                    radial-gradient(1200px 600px at 85% -10%, rgba(34,211,238,.10), transparent 60%),
+                    radial-gradient(900px 500px at -10% 110%, rgba(255,176,32,.10), transparent 60%),
+                    var(--bg);
+            min-height:100vh; padding:16px;
+        }
+        .wrap{max-width:860px;margin:0 auto;}
+        header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;}
+        h1{font-size:20px;margin:0;letter-spacing:.5px;}
+        h1 span{color:var(--amber);}
+        .pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--line);
+            border-radius:999px;background:var(--panel2);font-family:var(--mono);font-size:12px;color:var(--dim);}
+        .dot{width:9px;height:9px;border-radius:50%;background:var(--red);box-shadow:0 0 10px var(--red);}
+        .dot.on{background:var(--green);box-shadow:0 0 10px var(--green);animation:pulse 1.6s infinite;}
+        @keyframes pulse{50%{opacity:.45;}}
+        .grid{display:grid;gap:14px;grid-template-columns:1fr;}
+        @media(min-width:760px){.grid{grid-template-columns:1.2fr .8fr;}}
+        .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
+            border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.35);}
+        .card h2{margin:0 0 12px;font-size:12px;letter-spacing:2px;text-transform:uppercase;color:var(--dim);}
+        .seg{display:flex;gap:6px;margin-bottom:14px;}
+        .seg button{flex:1;padding:10px 0;border-radius:10px;border:1px solid var(--line);
+            background:var(--panel2);color:var(--dim);font-weight:600;cursor:pointer;transition:.15s;}
+        .seg button.active{color:#0b0f14;border-color:transparent;}
+        .seg button.active[data-p="m1"]{background:var(--red);}
+        .seg button.active[data-p="m2"]{background:var(--cyan);}
+        .seg button.active[data-p="both"]{background:var(--violet);}
+        .speedrow{display:flex;align-items:center;gap:12px;margin-bottom:6px;}
+        .readout{font-family:var(--mono);font-size:22px;color:var(--amber);min-width:110px;text-align:right;}
+        .readout small{display:block;font-size:10px;color:var(--dim);letter-spacing:1px;}
+        input[type=range]{flex:1;appearance:none;height:8px;border-radius:99px;background:linear-gradient(90deg,var(--amber),var(--cyan));outline:none;}
+        input[type=range]::-webkit-slider-thumb{appearance:none;width:24px;height:24px;border-radius:50%;
+            background:#fff;border:3px solid var(--amber);box-shadow:0 0 12px rgba(255,176,32,.6);cursor:pointer;}
+        .jogbtns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px;}
+        .jog{padding:22px 0;border-radius:14px;border:1px solid var(--line);font-size:18px;font-weight:800;
+            letter-spacing:1px;cursor:pointer;user-select:none;touch-action:none;transition:.1s;color:#0b0f14;}
+        .jog.ccw{background:linear-gradient(180deg,#7dd3fc,var(--cyan));}
+        .jog.cw{background:linear-gradient(180deg,#ffd166,var(--amber));}
+        .jog.held{transform:scale(.97);filter:brightness(1.2);box-shadow:0 0 24px rgba(255,255,255,.25);}
+        .stop{grid-column:1/-1;padding:16px 0;border-radius:14px;border:1px solid var(--red);
+            background:rgba(255,77,94,.12);color:var(--red);font-size:16px;font-weight:800;letter-spacing:2px;cursor:pointer;}
+        .stop:active{background:var(--red);color:#0b0f14;}
+        .state{margin-top:12px;font-family:var(--mono);font-size:12px;color:var(--dim);text-align:center;}
+        .state b{color:var(--green);}
+        .row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;}
+        .btn{padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);
+            color:var(--txt);cursor:pointer;font-size:13px;transition:.15s;}
+        .btn:hover{border-color:var(--cyan);color:var(--cyan);}
+        .btn.warn:hover{border-color:var(--red);color:var(--red);}
+        .field{display:flex;align-items:center;gap:8px;margin-bottom:8px;}
+        .field label{font-size:12px;color:var(--dim);width:90px;}
+        .field input{width:100px;padding:8px;border-radius:8px;border:1px solid var(--line);
+            background:var(--panel2);color:var(--txt);font-family:var(--mono);}
+        #log{background:#05080c;border:1px solid var(--line);border-radius:12px;padding:10px;height:220px;
+            overflow:auto;white-space:pre-wrap;font-family:var(--mono);font-size:12px;color:var(--green);}
+        #log::-webkit-scrollbar{width:10px;}
+        #log::-webkit-scrollbar-track{background:#05080c;}
+        #log::-webkit-scrollbar-thumb{background:var(--line);border-radius:99px;}
+        #log::-webkit-scrollbar-thumb:hover{background:var(--cyan);}
+        .hint{font-size:11px;color:var(--dim);margin-top:10px;}
     </style>
 </head>
 <body>
-<h2>Motor Bench Config</h2>
-<div>Status: <span id="status">connecting…</span></div>
+<div class="wrap">
+    <header>
+        <h1>MOTOR<span>BENCH</span></h1>
+        <span class="pill"><span class="dot" id="dot"></span><span id="status">connecting…</span></span>
+    </header>
 
-<div class="row">
-    <button onclick="send({cmd:'get_config'})">Get Config</button>
-    <button onclick="send({cmd:'get_state', motor:0})">State 0</button>
-    <button onclick="send({cmd:'get_state', motor:1})">State 1</button>
-    <button onclick="send({cmd:'reset'})">Reset</button>
-</div>
+    <div class="grid">
+        <section class="card">
+            <h2>Jog</h2>
+            <div class="seg" id="profile">
+                <button data-p="m1" class="active">M1</button>
+                <button data-p="m2">M2</button>
+                <button data-p="both">BOTH</button>
+            </div>
+            <div class="speedrow">
+                <input type="range" id="speed" min="0" max="20000" step="100" value="4000">
+                <div class="readout"><span id="speedval">4000</span><small>µSTEPS/S</small></div>
+            </div>
+            <div class="jogbtns">
+                <button class="jog ccw" id="ccw">◀ CCW</button>
+                <button class="jog cw"  id="cw">CW ▶</button>
+                <button class="stop" id="stop">■ STOP</button>
+            </div>
+            <div class="state">state: <b id="jogstate">IDLE</b> · hold a direction to jog</div>
+            <div class="hint">Releasing stops. If the link drops, the firmware auto-stops after ~0.6 s. Physical buttons always override.</div>
+        </section>
 
-<div class="row">
-    Motor <input id="motor" type="number" value="0" min="0" max="1">
-    Run mA <input id="run" type="number" value="800">
-    <button onclick="setRun()">Set Run Current</button>
-</div>
-<div class="row">
-    Microsteps <input id="usteps" type="number" value="16">
-    <button onclick="setUsteps()">Set Microsteps</button>
-</div>
+        <section class="card">
+            <h2>Config</h2>
+            <div class="row">
+                <button class="btn" onclick="send({cmd:'get_config'})">Get Config</button>
+                <button class="btn" onclick="send({cmd:'get_state',motor:0})">State 0</button>
+                <button class="btn" onclick="send({cmd:'get_state',motor:1})">State 1</button>
+                <button class="btn warn" onclick="send({cmd:'reset'})">Reset</button>
+            </div>
+            <div class="field"><label>Motor</label><input id="motor" type="number" value="0" min="0" max="1"></div>
+            <div class="field"><label>Run mA</label><input id="run" type="number" value="800">
+                <button class="btn" onclick="setField('run_current_ma','run')">Set</button></div>
+            <div class="field"><label>µsteps</label><input id="usteps" type="number" value="16">
+                <button class="btn" onclick="setField('microsteps','usteps')">Set</button></div>
+        </section>
+    </div>
 
-<pre id="log"></pre>
+    <section class="card" style="margin-top:14px;">
+        <h2>Console</h2>
+        <pre id="log"></pre>
+    </section>
+</div>
 
 <script>
-    let ws, id = 0;
-    const logEl = document.getElementById('log');
-    const statusEl = document.getElementById('status');
-    function log(s){ logEl.textContent += s + "\n"; logEl.scrollTop = logEl.scrollHeight; }
+    let ws, id=0, jogDir=0, jogTimer=null;
+    const $=s=>document.getElementById(s);
+    const logEl=$('log');
+    function log(s){logEl.textContent+=s+"\n";logEl.scrollTop=logEl.scrollHeight;}
 
     function connect(){
-        ws = new WebSocket("ws://" + location.host + "/ws");
-        ws.onopen    = () => { statusEl.textContent = "connected"; log("connected"); };
-        ws.onclose   = () => { statusEl.textContent = "disconnected"; setTimeout(connect, 1500); };
-        ws.onerror   = () => { statusEl.textContent = "error"; };
-        ws.onmessage = (e) => log("<< " + e.data);
+        ws=new WebSocket("ws://"+location.host+"/ws");
+        ws.onopen=()=>{$('dot').classList.add('on');$('status').textContent="connected";log("connected");send({cmd:'jog_info'},true);};
+        ws.onclose=()=>{$('dot').classList.remove('on');$('status').textContent="disconnected";stopJog(true);setTimeout(connect,1500);};
+        ws.onerror=()=>{$('status').textContent="error";};
+        ws.onmessage=e=>{
+            log("<< "+e.data);
+            try{const m=JSON.parse(e.data); if(m.max_speed){$('speed').max=m.max_speed;}}catch(_){}
+        };
     }
-    function send(obj){
-        obj.id = ++id;
-        const s = JSON.stringify(obj);
-        if (ws && ws.readyState === 1){ ws.send(s); log(">> " + s); }
-        else log("not connected");
+    function send(obj,quiet){
+        obj.id=++id; const s=JSON.stringify(obj);
+        if(ws&&ws.readyState===1){ws.send(s); if(!quiet)log(">> "+s);}
+        else if(!quiet)log("not connected");
     }
-    function setRun(){
-        send({cmd:'update_tmc', motor:+document.getElementById('motor').value,
-            fields:{run_current_ma:+document.getElementById('run').value},
-            apply_now:true, persist:true});
+    function setField(key,inputId){
+        const f={}; f[key]=+$(inputId).value;
+        send({cmd:'update_tmc',motor:+$('motor').value,fields:f,apply_now:true,persist:true});
     }
-    function setUsteps(){
-        send({cmd:'update_tmc', motor:+document.getElementById('motor').value,
-            fields:{microsteps:+document.getElementById('usteps').value},
-            apply_now:true, persist:true});
+
+    /* ---- hold-to-jog with heartbeat ---- */
+    function speed(){return +$('speed').value;}
+    function pushJog(){ if(jogDir!==0) send({cmd:'jog',speed:jogDir*speed()},true); }
+    function startJog(dir,el){
+        jogDir=dir; el.classList.add('held');
+        $('jogstate').textContent = dir>0?"CW":"CCW";
+        pushJog(); clearInterval(jogTimer); jogTimer=setInterval(pushJog,150);
     }
+    function stopJog(silent){
+        if(jogTimer){clearInterval(jogTimer);jogTimer=null;}
+        const was=jogDir; jogDir=0;
+        $('cw').classList.remove('held');$('ccw').classList.remove('held');
+        $('jogstate').textContent="IDLE";
+        if(was!==0&&!silent) send({cmd:'jog_stop'},true);
+    }
+    function bindHold(el,dir){
+        el.addEventListener('pointerdown',e=>{e.preventDefault();el.setPointerCapture(e.pointerId);startJog(dir,el);});
+        el.addEventListener('pointerup',()=>stopJog());
+        el.addEventListener('pointercancel',()=>stopJog());
+        el.addEventListener('contextmenu',e=>e.preventDefault());
+    }
+    bindHold($('cw'),1); bindHold($('ccw'),-1);
+    $('stop').addEventListener('click',()=>stopJog());
+    window.addEventListener('blur',()=>stopJog());
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)stopJog();});
+    $('speed').addEventListener('input',()=>{$('speedval').textContent=speed(); if(jogDir)pushJog();});
+
+    /* ---- profile selector ---- */
+    $('profile').addEventListener('click',e=>{
+        const b=e.target.closest('button'); if(!b)return;
+        [...$('profile').children].forEach(x=>x.classList.remove('active'));
+        b.classList.add('active');
+        send({cmd:'set_profile',profile:b.dataset.p});
+    });
     connect();
 </script>
 </body>

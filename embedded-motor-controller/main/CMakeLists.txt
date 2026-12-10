@@ -15,4 +15,5 @@ idf_component_register(SRCS
                             config_console
                             wifi_ap
                             config_ws
+                            wifi_input
 )

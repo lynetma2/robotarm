@@ -14,6 +14,7 @@
 #include "config_console.h"
 #include "wifi_ap.h"
 #include "config_ws.h"
+#include "wifi_input.h"
 
 static const char *TAG = "main";
 
@@ -23,24 +24,27 @@ static const char *TAG = "main";
 static void input_arbitrator_task(void *arg)
 {
     jog_input_state_t local_state = {0};
+    jog_input_state_t wifi_state  = {0};
     jog_input_state_t final_state = {0};
 
     while (1) {
         if (local_hw_provider.read_state(&local_state) != ESP_OK) {
             ESP_LOGE(TAG, "Failed to read local input");
         }
+        wifi_input_provider.read_state(&wifi_state);
 
-        // Priority: Physical > Wi-Fi
         if (local_state.source_active) {
+            // Physical buttons held: hard override.
             final_state = local_state;
         } else {
-            // No physical command yet; Wi-Fi would go here later.
-            final_state = local_state;
-            // Future: final_state = wifi_state;
+            final_state = wifi_state;
+            // Local profile button still works while WiFi drives motion.
+            if (local_state.profile_cmd != INPUT_PROFILE_NONE) {
+                final_state.profile_cmd = local_state.profile_cmd;
+            }
         }
 
         jog_controller_post_input(&final_state);
-
         vTaskDelay(pdMS_TO_TICKS(1000 / JOG_TASK_RATE_HZ));
     }
 }
@@ -77,6 +81,7 @@ void app_main(void)
     ESP_ERROR_CHECK(config_store_nvs_init(&store));
 
     ESP_ERROR_CHECK(local_hw_provider.init());
+    ESP_ERROR_CHECK(wifi_input_provider.init());
     ESP_ERROR_CHECK(jog_controller_init());
 
     motor_config_service_deps_t svc_deps = {
