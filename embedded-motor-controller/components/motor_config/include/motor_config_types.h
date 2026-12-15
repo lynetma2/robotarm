@@ -11,12 +11,13 @@
 extern "C" {
 #endif
 
-#define MOTOR_CONFIG_SCHEMA_VERSION 2u
+#define MOTOR_CONFIG_SCHEMA_VERSION 3u
 #define MOTOR_CONFIG_MAX_MOTORS     4u
 #define MOTOR_GPIO_UNSET            (-1)
 
 #define MOTOR_MECH_DEFAULT_FULL_STEPS 200u
 #define MOTOR_MECH_DEFAULT_GEAR_RATIO 1.0f
+#define MOTION_DEFAULT_MIN_SPEED      100
 
 typedef enum {
     MOTOR_CFG_OK = 0,
@@ -49,16 +50,15 @@ typedef struct {
 typedef enum {
     LIM_F_MAX_SPEED = 1u << 0,
     LIM_F_ACCEL     = 1u << 1,
+    LIM_F_MIN_SPEED = 1u << 2,   /* new */
+    LIM_F_DECEL     = 1u << 3,   /* new */
 } limits_field_t;
-
-typedef enum {
-    MECH_F_FULL_STEPS = 1u << 0,
-    MECH_F_GEAR_RATIO = 1u << 1,
-} mech_field_t;
 
 typedef struct {
     int32_t max_speed_usteps_s;
     int32_t accel_usteps_s2;
+    int32_t min_speed_usteps_s;   /* new: physical pot floor */
+    int32_t decel_usteps_s2;      /* new: ramp-down rate */
 } motion_limits_t;
 
 typedef enum {
@@ -88,17 +88,21 @@ typedef struct {
     motion_backend_t backend;
 } motor_pins_t;
 
-/* New in schema v2 */
 typedef struct {
-    uint16_t full_steps_per_rev;   /* 200 = 1.8 deg */
-    float    gear_ratio;           /* 1.0 = direct drive; 5.0 = 5:1 reduction */
+    uint16_t full_steps_per_rev;
+    float    gear_ratio;
 } motor_mechanics_t;
 
+typedef enum {
+    MECH_F_FULL_STEPS = 1u << 0,
+    MECH_F_GEAR_RATIO = 1u << 1,
+} mech_field_t;
+
 typedef struct {
-    tmc_settings_t   tmc;
-    motion_limits_t  limits;
-    motor_pins_t     pins;
-    motor_mechanics_t mechanics;   /* new */
+    tmc_settings_t    tmc;
+    motion_limits_t   limits;
+    motor_pins_t      pins;
+    motor_mechanics_t mechanics;
 } motor_config_t;
 
 typedef struct {

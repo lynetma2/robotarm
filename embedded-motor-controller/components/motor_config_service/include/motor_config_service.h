@@ -71,6 +71,19 @@ esp_err_t motor_config_service_update_mechanics(uint8_t motor_index,
                                                 const motor_mechanics_t *values,
                                                 config_update_result_t *result);
 
+esp_err_t motor_config_service_get_limits(uint8_t motor_index, motion_limits_t *out);
+
+/** Most restrictive limits across all motors (used for the physical pot). */
+esp_err_t motor_config_service_common_limits(motion_limits_t *out);
+
+/** Largest configured max speed (used for the WiFi/UI clamp). */
+int32_t motor_config_service_max_speed_any(void);
+
+/** Stage limits. Applies immediately to the ramp; no reboot, no idle requirement. */
+esp_err_t motor_config_service_update_limits(uint8_t motor_index, uint32_t field_mask,
+                                             const motion_limits_t *values,
+                                             config_update_result_t *result);
+
 /** Persist, then restart after a short delay so the response can flush. */
 esp_err_t motor_config_service_request_reboot(void);
 

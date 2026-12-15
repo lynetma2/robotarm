@@ -13,7 +13,12 @@ void motor_cfg_defaults_motor(motor_config_t *out)
         .run_current_ma = 800, .hold_current_ma = 400, .hold_delay = 6,
         .microsteps = 16, .stealthchop = false, .tpwmthrs = 0, .dir_invert = false,
     };
-    out->limits = (motion_limits_t){ .max_speed_usteps_s = 16000, .accel_usteps_s2 = 8000 };
+    out->limits = (motion_limits_t){
+        .max_speed_usteps_s = 16000,
+        .accel_usteps_s2    = 8000,
+        .min_speed_usteps_s = MOTION_DEFAULT_MIN_SPEED,
+        .decel_usteps_s2    = 8000,
+    };
     out->mechanics = (motor_mechanics_t){
         .full_steps_per_rev = MOTOR_MECH_DEFAULT_FULL_STEPS,
         .gear_ratio = MOTOR_MECH_DEFAULT_GEAR_RATIO,

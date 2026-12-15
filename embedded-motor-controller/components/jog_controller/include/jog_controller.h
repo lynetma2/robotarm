@@ -1,4 +1,5 @@
 #pragma once
+#include <stdint.h>
 #include "esp_err.h"
 #include "jog_input.h"
 
@@ -6,20 +7,18 @@
 extern "C" {
 #endif
 
-/**
- * Initialize motors (via motor_manager), RGB LED, and the input queue.
- * Does NOT initialize buttons/pot - those belong to input providers.
- */
 esp_err_t jog_controller_init(void);
-
-/** Start the single jog task (owns ramp + motor application). */
 void jog_controller_start(void);
-
-/**
- * Submit the latest arbitrated input state. Safe to call from another task.
- * Latest value wins; the jog task consumes it at its own fixed rate.
- */
 void jog_controller_post_input(const jog_input_state_t *input);
+
+typedef struct {
+    int32_t current_speed;
+    int32_t target_speed;
+    uint8_t profile;      /* 0 = M1, 1 = M2, 2 = BOTH */
+} jog_motion_t;
+
+/** Best-effort snapshot for display only. */
+void jog_controller_get_motion(jog_motion_t *out);
 
 #ifdef __cplusplus
 }

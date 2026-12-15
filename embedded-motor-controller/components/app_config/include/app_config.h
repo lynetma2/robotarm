@@ -40,9 +40,10 @@ typedef enum {
 #define HW_MOT1_UART_PORT     UART_NUM_2
 #define HW_MOT1_UART_TX       8
 #define HW_MOT1_UART_RX       7
-#define HW_MOT1_EN_GPIO       4
-#define HW_MOT1_STEP_GPIO     1
-#define HW_MOT1_DIR_GPIO      2
+#define HW_MOT1_EN_GPIO       5
+#define HW_MOT1_STEP_GPIO     39
+#define HW_MOT1_DIR_GPIO      38
+
 #define HW_MOT1_MOTION_MODE   HW_MOTION_UART
 
 // ============================================================
@@ -51,9 +52,9 @@ typedef enum {
 #define HW_MOT2_UART_PORT     UART_NUM_1
 #define HW_MOT2_UART_TX       35
 #define HW_MOT2_UART_RX       36
-#define HW_MOT2_EN_GPIO       5
-#define HW_MOT2_STEP_GPIO     39
-#define HW_MOT2_DIR_GPIO      38
+#define HW_MOT2_EN_GPIO       4
+#define HW_MOT2_STEP_GPIO     1
+#define HW_MOT2_DIR_GPIO      2
 #define HW_MOT2_MOTION_MODE   HW_MOTION_UART
 
 // ============================================================

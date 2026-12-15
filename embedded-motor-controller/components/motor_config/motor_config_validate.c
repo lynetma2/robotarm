@@ -58,6 +58,9 @@ motor_cfg_status_t motor_cfg_validate_limits(const motion_limits_t *l, uint32_t 
     uint32_t bad = 0;
     if (l->max_speed_usteps_s < 1 || l->max_speed_usteps_s > 500000)   bad |= LIM_F_MAX_SPEED;
     if (l->accel_usteps_s2    < 1 || l->accel_usteps_s2    > 10000000) bad |= LIM_F_ACCEL;
+    if (l->decel_usteps_s2    < 1 || l->decel_usteps_s2    > 10000000) bad |= LIM_F_DECEL;
+    if (l->min_speed_usteps_s < 0 ||
+        l->min_speed_usteps_s > l->max_speed_usteps_s)                 bad |= LIM_F_MIN_SPEED;
     *rejected = bad;
     return bad ? MOTOR_CFG_ERR_INVALID : MOTOR_CFG_OK;
 }

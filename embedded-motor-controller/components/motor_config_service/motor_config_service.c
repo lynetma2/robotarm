@@ -276,3 +276,76 @@ esp_err_t motor_config_service_request_reboot(void)
     ESP_LOGW(TAG, "Reboot requested — restarting in 600 ms");
     return esp_timer_start_once(s_reboot_timer, 600 * 1000);
 }
+
+esp_err_t motor_config_service_get_limits(uint8_t motor_index, motion_limits_t *out)
+{
+    if (out == NULL || motor_index >= s_config.count) return ESP_ERR_INVALID_ARG;
+    *out = s_config.motor[motor_index].limits;
+    return ESP_OK;
+}
+
+esp_err_t motor_config_service_common_limits(motion_limits_t *out)
+{
+    if (out == NULL || s_config.count == 0) return ESP_ERR_INVALID_ARG;
+    motion_limits_t r = s_config.motor[0].limits;
+    for (uint8_t i = 1; i < s_config.count; i++) {
+        const motion_limits_t *l = &s_config.motor[i].limits;
+        if (l->max_speed_usteps_s < r.max_speed_usteps_s) r.max_speed_usteps_s = l->max_speed_usteps_s;
+        if (l->accel_usteps_s2    < r.accel_usteps_s2)    r.accel_usteps_s2    = l->accel_usteps_s2;
+        if (l->decel_usteps_s2    < r.decel_usteps_s2)    r.decel_usteps_s2    = l->decel_usteps_s2;
+        if (l->min_speed_usteps_s > r.min_speed_usteps_s) r.min_speed_usteps_s = l->min_speed_usteps_s;
+    }
+    *out = r;
+    return ESP_OK;
+}
+
+int32_t motor_config_service_max_speed_any(void)
+{
+    int32_t m = 0;
+    for (uint8_t i = 0; i < s_config.count; i++) {
+        if (s_config.motor[i].limits.max_speed_usteps_s > m) {
+            m = s_config.motor[i].limits.max_speed_usteps_s;
+        }
+    }
+    return m;
+}
+
+esp_err_t motor_config_service_update_limits(uint8_t motor_index, uint32_t field_mask,
+                                             const motion_limits_t *values,
+                                             config_update_result_t *result)
+{
+    if (result == NULL || values == NULL) return ESP_ERR_INVALID_ARG;
+    memset(result, 0, sizeof(*result));
+
+    if (motor_index >= s_config.count || field_mask == 0) {
+        result->status = ESP_ERR_INVALID_ARG;
+        return result->status;
+    }
+
+    motor_config_set_t candidate = s_config;
+    motion_limits_t *l = &candidate.motor[motor_index].limits;
+
+    if (field_mask & LIM_F_MAX_SPEED) l->max_speed_usteps_s = values->max_speed_usteps_s;
+    if (field_mask & LIM_F_ACCEL)     l->accel_usteps_s2    = values->accel_usteps_s2;
+    if (field_mask & LIM_F_MIN_SPEED) l->min_speed_usteps_s = values->min_speed_usteps_s;
+    if (field_mask & LIM_F_DECEL)     l->decel_usteps_s2    = values->decel_usteps_s2;
+
+    motor_cfg_set_report_t rep;
+    if (motor_cfg_validate_set(&candidate, s_reserved, s_reserved_count, &rep) != MOTOR_CFG_OK) {
+        result->status = ESP_ERR_INVALID_ARG;
+        result->rejected_fields = rep.motor[motor_index].limits_rejected;
+        ESP_LOGW(TAG, "Rejected limits for motor %u (mask 0x%lx)",
+                 motor_index, (unsigned long)result->rejected_fields);
+        return result->status;
+    }
+
+    s_config = candidate;
+    s_config.revision++;
+    result->new_revision = s_config.revision;
+    result->reboot_required = motor_config_service_reboot_required();
+    result->status = motor_config_service_commit();
+
+    ESP_LOGI(TAG, "Limits updated for motor %u (rev %lu)",
+             motor_index, (unsigned long)s_config.revision);
+    return result->status;
+}

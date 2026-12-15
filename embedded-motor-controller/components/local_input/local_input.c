@@ -6,6 +6,7 @@
 #include "app_config.h"
 #include "pot.h"
 #include "app_buttons.h"
+#include "motor_config_service.h"
 
 #include "esp_log.h"
 #include "esp_check.h"
@@ -27,7 +28,15 @@ static int32_t pot_to_speed(float f)
 {
     if (f < 0.0f) f = 0.0f;
     if (f > 1.0f) f = 1.0f;
-    return JOG_MIN_SPEED + (int32_t)(f * (float)(JOG_MAX_SPEED - JOG_MIN_SPEED));
+
+    int32_t lo = JOG_MIN_SPEED, hi = JOG_MAX_SPEED;
+    motion_limits_t lim;
+    if (motor_config_service_common_limits(&lim) == ESP_OK) {
+        lo = lim.min_speed_usteps_s;
+        hi = lim.max_speed_usteps_s;
+    }
+    if (hi < lo) hi = lo;
+    return lo + (int32_t)(f * (float)(hi - lo));
 }
 
 // ============================================================

@@ -8,6 +8,7 @@
 #include "freertos/semphr.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "motor_config_service.h"
 
 static const char *TAG = "wifi_input";
 
@@ -52,8 +53,10 @@ static esp_err_t wifi_read(jog_input_state_t *out)
 
 esp_err_t wifi_input_jog(int32_t speed)
 {
-    if (speed >  JOG_MAX_SPEED) speed =  JOG_MAX_SPEED;
-    if (speed < -JOG_MAX_SPEED) speed = -JOG_MAX_SPEED;
+    int32_t lim = motor_config_service_max_speed_any();
+    if (lim <= 0) lim = JOG_MAX_SPEED;
+    if (speed >  lim) speed =  lim;
+    if (speed < -lim) speed = -lim;
     if (!s_mutex) return ESP_ERR_INVALID_STATE;
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -82,8 +85,11 @@ void wifi_input_request_profile(input_profile_cmd_t cmd)
     xSemaphoreGive(s_mutex);
 }
 
-int32_t wifi_input_max_speed(void) { return JOG_MAX_SPEED; }
-
+int32_t wifi_input_max_speed(void)
+{
+    int32_t lim = motor_config_service_max_speed_any();
+    return lim > 0 ? lim : JOG_MAX_SPEED;
+}
 const jog_input_provider_t wifi_input_provider = {
     .name = "WiFi",
     .init = wifi_init,

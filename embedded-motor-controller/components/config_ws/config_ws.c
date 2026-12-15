@@ -11,7 +11,10 @@
 #include "motor_config_types.h"
 #include <string.h>
 #include <stdlib.h>
+
+#include "app_config.h"
 #include "wifi_input.h"
+#include "jog_controller.h"
 
 static const char* TAG = "config_ws";
 
@@ -20,6 +23,7 @@ extern const uint8_t index_html_start[] asm("_binary_index_html_start");
 static esp_err_t index_handler(httpd_req_t* req)
 {
     httpd_resp_set_type(req, "text/html");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, (const char*)index_html_start, HTTPD_RESP_USE_STRLEN);
 }
 
@@ -50,6 +54,8 @@ static cJSON* limits_to_json(const motion_limits_t* l)
     cJSON* o = cJSON_CreateObject();
     cJSON_AddNumberToObject(o, "max_speed_usteps_s", l->max_speed_usteps_s);
     cJSON_AddNumberToObject(o, "accel_usteps_s2", l->accel_usteps_s2);
+    cJSON_AddNumberToObject(o, "min_speed_usteps_s", l->min_speed_usteps_s);
+    cJSON_AddNumberToObject(o, "decel_usteps_s2", l->decel_usteps_s2);
     return o;
 }
 
@@ -277,6 +283,7 @@ static void handle_message(httpd_req_t* req, const char* msg)
     {
         cJSON_AddBoolToObject(resp, "ok", true);
         cJSON_AddNumberToObject(resp, "max_speed", wifi_input_max_speed());
+        cJSON_AddNumberToObject(resp, "task_rate_hz", JOG_TASK_RATE_HZ);
     }
     else if (strcmp(cmd, "set_profile") == 0)
     {
@@ -490,6 +497,68 @@ static void handle_message(httpd_req_t* req, const char* msg)
         esp_err_t err = motor_config_service_request_reboot();
         cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
         if (err != ESP_OK) cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+        } else if (strcmp(cmd, "get_limits") == 0) {
+        cJSON *jm = cJSON_GetObjectItem(root, "motor");
+        int motor = cJSON_IsNumber(jm) ? jm->valueint : 0;
+        motion_limits_t l;
+        esp_err_t err = motor_config_service_get_limits((uint8_t)motor, &l);
+        cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+        if (err == ESP_OK) {
+            cJSON_AddNumberToObject(resp, "motor", motor);
+            cJSON_AddItemToObject(resp, "limits", limits_to_json(&l));
+        } else {
+            cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+        }
+
+    } else if (strcmp(cmd, "set_limits") == 0) {
+        cJSON *jm = cJSON_GetObjectItem(root, "motor");
+        int motor = cJSON_IsNumber(jm) ? jm->valueint : -1;
+        cJSON *f = cJSON_GetObjectItem(root, "fields");
+        if (motor < 0 || !cJSON_IsObject(f)) {
+            cJSON_AddBoolToObject(resp, "ok", false);
+            cJSON_AddStringToObject(resp, "error", "bad_args");
+        } else {
+            motion_limits_t v = {0};
+            uint32_t mask = 0;
+            cJSON *it;
+            if ((it = cJSON_GetObjectItem(f, "max_speed_usteps_s")) && cJSON_IsNumber(it)) {
+                v.max_speed_usteps_s = (int32_t)it->valuedouble; mask |= LIM_F_MAX_SPEED;
+            }
+            if ((it = cJSON_GetObjectItem(f, "accel_usteps_s2")) && cJSON_IsNumber(it)) {
+                v.accel_usteps_s2 = (int32_t)it->valuedouble; mask |= LIM_F_ACCEL;
+            }
+            if ((it = cJSON_GetObjectItem(f, "min_speed_usteps_s")) && cJSON_IsNumber(it)) {
+                v.min_speed_usteps_s = (int32_t)it->valuedouble; mask |= LIM_F_MIN_SPEED;
+            }
+            if ((it = cJSON_GetObjectItem(f, "decel_usteps_s2")) && cJSON_IsNumber(it)) {
+                v.decel_usteps_s2 = (int32_t)it->valuedouble; mask |= LIM_F_DECEL;
+            }
+            if (mask == 0) {
+                cJSON_AddBoolToObject(resp, "ok", false);
+                cJSON_AddStringToObject(resp, "error", "no_fields");
+            } else {
+                config_update_result_t r;
+                esp_err_t err = motor_config_service_update_limits((uint8_t)motor, mask, &v, &r);
+                cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+                if (err == ESP_OK) {
+                    cJSON_AddNumberToObject(resp, "new_revision", r.new_revision);
+                    cJSON_AddBoolToObject(resp, "reboot_required", r.reboot_required);
+                } else {
+                    cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+                    cJSON_AddNumberToObject(resp, "rejected_fields", r.rejected_fields);
+                }
+            }
+        }
+
+    } else if (strcmp(cmd, "get_motion") == 0) {
+        jog_motion_t mo;
+        jog_controller_get_motion(&mo);
+        cJSON_AddBoolToObject(resp, "ok", true);
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddNumberToObject(o, "current", mo.current_speed);
+        cJSON_AddNumberToObject(o, "target", mo.target_speed);
+        cJSON_AddNumberToObject(o, "profile", mo.profile);
+        cJSON_AddItemToObject(resp, "motion", o);
     }
     else
     {

@@ -43,8 +43,12 @@ void board_profile_defaults(motor_config_set_t *out)
     for (uint8_t i = 0; i < BOARD_MOTOR_COUNT; i++) {
         out->motor[i].tmc.stealthchop =
             (out->motor[i].pins.backend == MOTION_BACKEND_UART);
-        out->motor[i].limits.max_speed_usteps_s = JOG_MAX_SPEED;
-        out->motor[i].limits.accel_usteps_s2    = (int32_t)JOG_ACCEL;
+        out->motor[i].limits = (motion_limits_t){
+            .max_speed_usteps_s = JOG_MAX_SPEED,
+            .accel_usteps_s2    = (int32_t)JOG_ACCEL,
+            .min_speed_usteps_s = JOG_MIN_SPEED,
+            .decel_usteps_s2    = (int32_t)JOG_ACCEL,
+        };
     }
 }
 

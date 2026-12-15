@@ -13,3 +13,7 @@ sdkconfig.old
 .idea/
 *.cmake
 CMakeLists.txt.user
+
+#Frontend related
+frontend/node_modules/
+frontend/dist/
