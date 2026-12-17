@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { viteSingleFile } from 'vite-plugin-singlefile';
@@ -21,6 +22,11 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/ws': { target: 'ws://192.168.4.1:80', ws: true, changeOrigin: true },
+    },
+  },
+  resolve: {
+    alias: {
+      $lib: path.resolve('./src/lib'),
     },
   },
 });
