@@ -2,7 +2,7 @@
 import { DeviceService } from './device-service';
 import type { DeviceTransport } from './device-transport';
 import { WebSocketTransport } from './transports/websocket-transport';
-
+import { MOTION_POLL_INTERVAL_MS } from './device.types';
 import { deviceState } from './device-state.svelte';
 
 // Infrastructure instances
@@ -13,7 +13,8 @@ let service: DeviceService | null = null;
 let motionTimer: ReturnType<typeof setInterval> | null = null;
 let unsubscribe: (() => void) | null = null;
 
-// Polling protection
+// Async operation protection
+let generation = 0;
 let motionInFlight = false;
 
 /**
@@ -38,35 +39,63 @@ export function deviceService(): DeviceService {
  */
 export async function refreshDevice(): Promise<void> {
     const api = deviceService();
+    const currentGeneration = generation;
+
+    const isCurrent = () =>
+        currentGeneration === generation &&
+        service === api;
+
+    deviceState.syncing = true;
+    deviceState.ready = false;
 
     try {
         const { config, reboot_required } = await api.getConfig();
+
+        if (!isCurrent()) return;
 
         deviceState.config = config;
         deviceState.rebootRequired = reboot_required;
 
         const jogInfo = await api.getJogInfo();
 
+        if (!isCurrent()) return;
+
         deviceState.maxSpeedUsteps = jogInfo.max_speed;
         deviceState.taskRateHz = jogInfo.task_rate_hz;
 
-        await Promise.all(
-            config.motors.map(async (motor) => {
-                const report = await api.getPins(motor.index);
-
-                deviceState.activePins[motor.index] =
-                    report.active ?? null;
-            }),
+        const pinReports = await Promise.all(
+            config.motors.map((motor) =>
+                api.getPins(motor.index),
+            ),
         );
 
-        deviceState.info = await api.getInfo();
+        if (!isCurrent()) return;
 
+        config.motors.forEach((motor, index) => {
+            deviceState.activePins[motor.index] =
+                pinReports[index].active ?? null;
+        });
+
+        const info = await api.getInfo();
+
+        if (!isCurrent()) return;
+
+        deviceState.info = info;
         deviceState.lastError = null;
+        deviceState.ready = true;
     } catch (error) {
+        if (!isCurrent()) return;
+
+        deviceState.ready = false;
+
         deviceState.lastError =
             error instanceof Error
                 ? error.message
                 : String(error);
+    } finally {
+        if (isCurrent()) {
+            deviceState.syncing = false;
+        }
     }
 }
 
@@ -81,10 +110,27 @@ export function openDevice(
     // Prevent multiple connections and duplicate subscriptions.
     if (transport) return;
 
+    // Begin a new lifecycle.
+    generation++;
+    const currentGeneration = generation;
+
+    motionInFlight = false;
+
     transport = adapter ?? new WebSocketTransport();
     service = new DeviceService(transport);
 
+    const activeTransport = transport;
+    const activeService = service;
+
     unsubscribe = transport.subscribe((event) => {
+        // Ignore events from an old lifecycle.
+        if (
+            generation !== currentGeneration ||
+            transport !== activeTransport
+        ) {
+            return;
+        }
+
         // Communication log
         if (event.kind === 'traffic') {
             deviceState.pushTraffic(
@@ -99,6 +145,12 @@ export function openDevice(
         const previous = deviceState.status;
 
         deviceState.status = event.status;
+
+        // A disconnected device is no longer ready.
+        if (event.status !== 'open') {
+            deviceState.ready = false;
+            deviceState.syncing = false;
+        }
 
         // A newly established connection requires synchronization.
         if (
@@ -115,24 +167,39 @@ export function openDevice(
 
     // Start motion polling.
     motionTimer = setInterval(() => {
-        if (!deviceState.connected || motionInFlight) {
+        if (
+            generation !== currentGeneration ||
+            transport !== activeTransport ||
+            service !== activeService ||
+            !deviceState.connected ||
+            motionInFlight
+        ) {
             return;
         }
 
         motionInFlight = true;
 
-        deviceService()
+        activeService
             .getMotion()
             .then(({ motion }) => {
+                if (
+                    generation !== currentGeneration ||
+                    service !== activeService
+                ) {
+                    return;
+                }
+
                 deviceState.motion = motion;
             })
             .catch(() => {
                 // A failed poll is retried on the next interval.
             })
             .finally(() => {
-                motionInFlight = false;
+                if (generation === currentGeneration) {
+                    motionInFlight = false;
+                }
             });
-    }, MOTION_POLL_MS);
+    }, MOTION_POLL_INTERVAL_MS);
 
     // Start the actual connection.
     transport.connect();
@@ -142,6 +209,9 @@ export function openDevice(
  * Stops polling, removes subscriptions and closes the connection.
  */
 export function closeDevice(): void {
+    // Invalidate all outstanding asynchronous operations.
+    generation++;
+
     if (motionTimer) {
         clearInterval(motionTimer);
         motionTimer = null;
@@ -161,6 +231,8 @@ export function closeDevice(): void {
     motionInFlight = false;
 
     deviceState.status = 'idle';
+    deviceState.ready = false;
+    deviceState.syncing = false;
 }
 
 /**
@@ -170,14 +242,29 @@ export function closeDevice(): void {
  */
 export async function rebootDevice(): Promise<void> {
     const api = deviceService();
+    const currentGeneration = generation;
 
     try {
         await api.stopJog();
+
+        if (
+            generation !== currentGeneration ||
+            service !== api
+        ) {
+            return;
+        }
 
         deviceState.rebooting = true;
 
         await api.reboot();
     } catch (error) {
+        if (
+            generation !== currentGeneration ||
+            service !== api
+        ) {
+            return;
+        }
+
         deviceState.rebooting = false;
 
         deviceState.lastError =

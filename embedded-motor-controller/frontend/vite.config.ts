@@ -2,10 +2,10 @@ import path from 'node:path'
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { viteSingleFile } from 'vite-plugin-singlefile';
-import { inlineSvg } from './vite-plugin-inline-svg';
+import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  plugins: [svelte(), inlineSvg(), viteSingleFile()],
+  plugins: [tailwindcss(), svelte(), viteSingleFile()],
   base: './',
   define: {
     __BUILD_TIME__: JSON.stringify(new Date().toISOString()),

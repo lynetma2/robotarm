@@ -36,6 +36,9 @@ class DeviceState {
     rebootRequired = $state(false);
     rebooting = $state(false);
 
+    syncing = $state(false);
+    ready = $state(false);
+
     lastError = $state<string | null>(null);
 
     traffic = $state<TrafficLine[]>([]);
