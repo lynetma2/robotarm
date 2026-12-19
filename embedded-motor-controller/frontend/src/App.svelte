@@ -1,16 +1,22 @@
-
 <script lang="ts">
     import { onMount } from 'svelte';
+
     import { openDevice, closeDevice } from '$lib/device/device-runtime';
-    import DeviceTestPage from './lib/features/device-test/device-test-page.svelte';
+    import { createTransport } from '$lib/device/transports/create-transport';
+    import { MockTransport } from '$lib/device/transports/mock-transport';
+
+    import DevTransportPanel from '$lib/features/shell/DevTransportPanel.svelte';
+    import BenchPage from "./pages/BenchPage.svelte";
+
+    const transport = createTransport();
+    const mock = transport instanceof MockTransport ? transport : null;
 
     onMount(() => {
-        openDevice();
-
-        return () => {
-            closeDevice();
-        };
+        openDevice(transport);
+        return closeDevice;
     });
 </script>
 
-<DeviceTestPage />
+<BenchPage />
+
+<DevTransportPanel transport={mock} />

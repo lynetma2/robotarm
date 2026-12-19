@@ -31,3 +31,58 @@
 		@apply font-sans;
 	}
 }
+
+/* Underline tabs. Unlayered, so it overrides shadcn's layered utilities. */
+.panel-nav [role="tablist"] {
+	height: auto;
+	gap: 0.25rem;
+	padding: 0;
+	border-radius: 0;
+	background: transparent;
+}
+
+.panel-nav [role="tab"] {
+	position: relative;
+	padding: 0.625rem 0.75rem;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	font-weight: 500;
+	color: var(--muted-foreground);
+	transition: color 150ms ease;
+}
+
+.panel-nav [role="tab"]:hover {
+	background: transparent;
+	color: var(--foreground);
+}
+
+.panel-nav [role="tab"][data-state="active"] {
+	background: transparent;
+	box-shadow: none;
+	font-weight: 600;
+	color: var(--foreground);
+}
+
+.panel-nav [role="tab"]::after {
+	content: "";
+	position: absolute;
+	inset-inline: 0.5rem;
+	bottom: 0;
+	height: 3px;
+	border-radius: 9999px;
+	background: var(--primary);
+	opacity: 0;
+	transition: opacity 150ms ease;
+}
+
+.panel-nav [role="tab"][data-state="active"]::after {
+	opacity: 1;
+}
+
+@media (min-width: 768px) {
+	.panel-nav [role="tab"] {
+		padding-inline: 1rem;
+	}
+}
