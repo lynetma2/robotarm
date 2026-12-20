@@ -32,6 +32,26 @@ export interface TmcSettings {
     stealthchop: boolean;
     tpwmthrs: number;
     dir_invert: boolean;
+
+    // ---- TMC2209 capabilities not yet exposed by config_ws.c ----
+    // TODO(firmware): add each to tmc_settings_t, the validator, the apply
+    // path, and the update_tmc / get_config JSON. Until then these are
+    // absent from the wire and the UI shows them as disabled TODOs.
+
+    /** TCOOLTHRS — stallGuard / coolStep lower velocity threshold, µsteps/s. */
+    tcoolthrs?: number;
+    /** SGTHRS — stallGuard sensitivity threshold, 0-255. */
+    sgthrs?: number;
+    /** CHOPCONF.intpol — interpolate microsteps to 256 for smoother motion. */
+    intpol?: boolean;
+    /** CHOPCONF.vsense — high-sensitivity current sense for low currents. */
+    vsense?: boolean;
+    /** CHOPCONF.tbl — comparator blank time selector, 0-3. */
+    tbl?: number;
+    /** CHOPCONF.toff — off time / chopper enable, 0-15. */
+    toff?: number;
+    /** TPOWERDOWN — delay before dropping to hold current, ~ms. */
+    tpowerdown?: number;
 }
 
 export interface MotionLimits {
