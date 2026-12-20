@@ -164,6 +164,7 @@
                                         Microsteps
                                     </Label>
                                     <Select.Root
+                                            type="single"
                                             value={String(draft.tmc.microsteps)}
                                             onValueChange={(v) => {
                                             const val = Array.isArray(v) ? v[0] : v;

@@ -7,7 +7,7 @@ import {
     SCOPE_BY_PROFILE,
     type JogDirection,
     type JogMode,
-    type ScopeKey,
+    type ScopeKey, type DegreeScopeKey,
 } from './jog.types';
 
 function ustepsPerRev(motor: MotorConfig | null): number {

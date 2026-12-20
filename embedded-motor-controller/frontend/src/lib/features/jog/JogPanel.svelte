@@ -21,6 +21,8 @@
     import { createHoldHandlers } from './hold-to-jog';
     import MotorScopeSelect from './MotorScopeSelect.svelte';
     import type { JogDirection } from './jog.types';
+    import DegreeScopeSelect from "$lib/features/jog/DegreeScopeSelect.svelte";
+    import {tuningState} from "$lib/features/tuning/tuning-state.svelte";
 
     const ccwHold = createHoldHandlers(-1);
     const cwHold = createHoldHandlers(1);
@@ -258,6 +260,42 @@
                     <RotateCw class="size-5" />
                 </ToggleGroup.Item>
             </ToggleGroup.Root>
+
+            <Button
+                    class="h-12 w-full bg-destructive text-white text-sm font-bold tracking-widest hover:bg-destructive/90"
+                    onclick={stopEverything}
+            >
+                <Square class="size-3.5 fill-current" />
+                STOP
+            </Button>
+        </CardContent>
+    </Card>
+
+    <Card>
+        <CardHeader>
+            <CardTitle>Move degrees</CardTitle>
+            <CardDescription>
+                Runs until the amount of degrees has ben moved.
+            </CardDescription>
+        </CardHeader>
+
+        <CardContent class="space-y-3">
+            <DegreeScopeSelect />
+
+            <Input
+                    id={`degree-input`}
+                    type="number"
+                    step={'1'}
+                    value={jogState.degreeAmount}
+            />
+
+            <Button
+                    class="h-12 w-full"
+                    onclick={stopEverything}
+            >
+                <Square class="size-3.5 fill-current" />
+                RUN
+            </Button>
 
             <Button
                     class="h-12 w-full bg-destructive text-white text-sm font-bold tracking-widest hover:bg-destructive/90"
