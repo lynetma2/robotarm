@@ -1,17 +1,23 @@
-
 import { deviceState } from '$lib/device/device-state.svelte';
-import { deviceService } from '$lib/device/device-runtime';
-
 import {
-    PROFILE_BY_SCOPE,
-    SCOPE_BY_PROFILE,
-    type DegreeMode,
-    type DegreeSettings,
-    type JogDirection,
-    type JogMode,
-    type MotionState,
-    type ScopeKey,
-    type SpeedSettings,
+    motionService,
+    tuningService,
+} from '$lib/device/device-runtime';
+
+import type {
+    Direction,
+    MotorId,
+    MotorSelection,
+    MotionProfile,
+} from '$lib/device/device.types';
+
+import type {
+    DegreeMode,
+    DegreeSettings,
+    JogDirection,
+    JogMode,
+    MotionState,
+    ScopeKey,
 } from './motion.types';
 
 class MotionController {
@@ -19,23 +25,19 @@ class MotionController {
 
     scope = $state<ScopeKey>('m1');
 
-    speed = $state<SpeedSettings>({
-        m1: 360,
-        m2: 360,
-        both: 360,
-    });
-
     degree = $state<DegreeSettings>({
         mode: 'moveAmount',
         moveTo: 0,
         moveAmount: 90,
     });
 
-    // Active motion
+    // Active UI motion intent
 
     motion = $state<MotionState>({
         type: 'idle',
     });
+
+    private degreeMotionSeen = false;
 
     // Derived properties
 
@@ -45,20 +47,17 @@ class MotionController {
             : [this.scope === 'm2' ? 1 : 0];
     }
 
+    private get selectedMotorIds(): MotorId[] {
+        return this.motorIds.map((id) => id === 0 ? 'm1' : 'm2');
+    }
+
     get primaryId(): number {
         return this.motorIds[0];
     }
 
-    get degreesPerSecond(): number {
-        return Math.min(
-            this.speed[this.scope],
-            this.maxDegreesPerSecond,
-        );
-    }
-
     get maxDegreesPerSecond(): number {
         const limits = this.motorIds.map(
-            (id) => deviceState.motor(id)?.limits.max_speed_degrees_s,
+            (id) => deviceState.motor(id)?.limits.max_speed_deg_s,
         );
 
         if (limits.some((value) => typeof value !== 'number')) {
@@ -68,8 +67,26 @@ class MotionController {
         return Math.min(...limits as number[]);
     }
 
+    get degreesPerSecond(): number {
+        const speeds = this.motorIds.map(
+            (id) => deviceState.motor(id)?.profile.max_speed_deg_s,
+        );
+
+        if (speeds.some((value) => typeof value !== 'number')) {
+            return 0;
+        }
+
+        return Math.min(...speeds as number[]);
+    }
+
     get isMoving(): boolean {
-        return this.motion.type !== 'idle';
+        return (
+            this.motion.type !== 'idle' ||
+            this.motorIds.some((id) => {
+                const motor = id === 0 ? 'm1' : 'm2';
+                return deviceState.motion.motors[motor].moving;
+            })
+        );
     }
 
     get isJogging(): boolean {
@@ -111,7 +128,9 @@ class MotionController {
     get modeLabel(): string {
         if (!this.canMove) return 'Unavailable';
 
-        if (this.motion.type === 'idle') return 'Idle';
+        if (this.motion.type === 'idle') {
+            return this.isMoving ? 'Moving' : 'Idle';
+        }
 
         if (this.motion.type === 'degree') {
             return this.motion.mode === 'moveTo'
@@ -143,7 +162,27 @@ class MotionController {
             return 'MIXED';
         }
 
-        return codes[0] === 1 ? 'STEP/DIR' : 'UART';
+        // BACKEND.STEPDIR = 0, BACKEND.UART = 1
+        return codes[0] === 0 ? 'STEP/DIR' : 'UART';
+    }
+
+    get position(): { m1: number; m2: number } {
+        return {
+            m1: deviceState.motion.motors.m1.angle_deg,
+            m2: deviceState.motion.motors.m2.angle_deg,
+        };
+    }
+
+    get primaryPosition(): number {
+        return this.scope === 'm2'
+            ? this.position.m2
+            : this.position.m1;
+    }
+
+    get positions(): number[] {
+        return this.motorIds.map((id) =>
+            id === 0 ? this.position.m1 : this.position.m2,
+        );
     }
 
     // Configuration actions
@@ -151,25 +190,48 @@ class MotionController {
     setScope(scope: ScopeKey): void {
         if (!deviceState.connected || this.isMoving) return;
 
-        deviceService().setProfile(
-            PROFILE_BY_SCOPE[scope],
-        );
-
         this.scope = scope;
     }
 
     setSpeed(value: number): void {
-        if (!Number.isFinite(value)) return;
+        if (!Number.isFinite(value) || !this.canMove || this.isMoving) {
+            return;
+        }
 
-        this.speed[this.scope] = Math.max(
+        const speed = Math.max(
             0,
             Math.min(value, this.maxDegreesPerSecond),
         );
 
-        if (this.isJogging) {
-            deviceService().setJogSpeed(
-                this.degreesPerSecond,
-            );
+        void this.updateProfileSpeed(speed);
+    }
+
+    private async updateProfileSpeed(speed: number): Promise<void> {
+        try {
+            for (const id of this.motorIds) {
+                const motor = deviceState.motor(id);
+
+                if (!motor) continue;
+
+                const motorId: MotorId = id === 0 ? 'm1' : 'm2';
+
+                const profile: MotionProfile = {
+                    ...motor.profile,
+                    max_speed_deg_s: speed,
+                };
+
+                await tuningService().setMotionProfile(
+                    motorId,
+                    profile,
+                );
+
+                // Keep the local configuration in sync with the
+                // successfully updated firmware profile.
+                motor.profile = profile;
+            }
+        } catch (error) {
+            deviceState.lastError =
+                error instanceof Error ? error.message : String(error);
         }
     }
 
@@ -206,10 +268,10 @@ class MotionController {
             mode: 'momentary',
         };
 
-        deviceService().startJog(
+        motionService().startJog({
+            motors: this.scope,
             direction,
-            this.degreesPerSecond,
-        );
+        });
     }
 
     endJog(): void {
@@ -231,10 +293,10 @@ class MotionController {
             mode: 'continuous',
         };
 
-        deviceService().startJog(
+        motionService().startJog({
+            motors: this.scope,
             direction,
-            this.degreesPerSecond,
-        );
+        });
     }
 
     // Degree movement
@@ -251,30 +313,73 @@ class MotionController {
             return;
         }
 
+        this.degreeMotionSeen = false;
+
         this.motion = {
             type: 'degree',
             mode: this.degree.mode,
             target,
         };
 
-        deviceService().moveDegrees(
-            this.degree.mode,
-            target,
-            this.degreesPerSecond,
+        if (this.degree.mode === 'moveTo') {
+            motionService().moveTo({
+                motors: this.scope,
+                angle_deg: target,
+            });
+        } else {
+            motionService().moveBy({
+                motors: this.scope,
+                angle_deg: target,
+            });
+        }
+    }
+
+    /**
+     * Called by the panel when new device feedback arrives.
+     * A degree move stays active until feedback reports that it
+     * has started and subsequently finished.
+     */
+    syncFeedback(): void {
+        if (this.motion.type !== 'degree') return;
+
+        const selectedMotors = this.selectedMotorIds;
+
+        const anyMoving = selectedMotors.some(
+            (id) => deviceState.motion.motors[id].moving,
         );
+
+        if (anyMoving) {
+            this.degreeMotionSeen = true;
+            return;
+        }
+
+        if (this.degreeMotionSeen) {
+            this.motion = { type: 'idle' };
+            this.degreeMotionSeen = false;
+        }
+    }
+
+    // Position reference
+
+    setZero(): void {
+        if (!this.canMove || this.isMoving) return;
+
+        motionService().setZero(this.scope);
     }
 
     // Stop everything
 
     stop(): void {
-        const wasMoving = this.isMoving;
+        const shouldStop = this.isMoving;
 
         this.motion = {
             type: 'idle',
         };
 
-        if (wasMoving && deviceState.connected) {
-            deviceService().stop();
+        this.degreeMotionSeen = false;
+
+        if (shouldStop && deviceState.connected) {
+            motionService().stop();
         }
     }
 }

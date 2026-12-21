@@ -1,35 +1,86 @@
-
-import { DeviceService } from './device-service';
 import type { DeviceTransport } from './device-transport';
+
+import { DeviceService } from './device.service';
+import { MotionService } from './motion.service';
+import { TuningService } from './tuning.service';
+import { PinsService } from './pins.service';
+
 import { WebSocketTransport } from './transports/websocket-transport';
-import { MOTION_POLL_INTERVAL_MS } from './device.types';
 import { deviceState } from './device-state.svelte';
 
-// Infrastructure instances
+// Infrastructure
 let transport: DeviceTransport | null = null;
-let service: DeviceService | null = null;
+
+// Domain services
+let deviceApi: DeviceService | null = null;
+let motionApi: MotionService | null = null;
+let tuningApi: TuningService | null = null;
+let pinsApi: PinsService | null = null;
 
 // Lifecycle resources
-let motionTimer: ReturnType<typeof setInterval> | null = null;
 let unsubscribe: (() => void) | null = null;
 
 // Async operation protection
 let generation = 0;
-let motionInFlight = false;
 
 /**
  * Returns the active DeviceService.
  *
- * Features can use this to execute device commands.
+ * Handles device information and device-level operations.
  */
 export function deviceService(): DeviceService {
-    if (!service) {
+    if (!deviceApi) {
         throw new Error(
             'Device not opened — call openDevice() first.',
         );
     }
 
-    return service;
+    return deviceApi;
+}
+
+/**
+ * Returns the active MotionService.
+ *
+ * Handles motion commands, heartbeat and feedback polling.
+ */
+export function motionService(): MotionService {
+    if (!motionApi) {
+        throw new Error(
+            'Device not opened — call openDevice() first.',
+        );
+    }
+
+    return motionApi;
+}
+
+/**
+ * Returns the active TuningService.
+ *
+ * Handles TMC settings, motion limits and motion profiles.
+ */
+export function tuningService(): TuningService {
+    if (!tuningApi) {
+        throw new Error(
+            'Device not opened — call openDevice() first.',
+        );
+    }
+
+    return tuningApi;
+}
+
+/**
+ * Returns the active PinsService.
+ *
+ * Handles hardware pins and backend configuration.
+ */
+export function pinsService(): PinsService {
+    if (!pinsApi) {
+        throw new Error(
+            'Device not opened — call openDevice() first.',
+        );
+    }
+
+    return pinsApi;
 }
 
 /**
@@ -39,33 +90,34 @@ export function deviceService(): DeviceService {
  */
 export async function refreshDevice(): Promise<void> {
     const api = deviceService();
+    const pins = pinsService();
+
     const currentGeneration = generation;
 
     const isCurrent = () =>
         currentGeneration === generation &&
-        service === api;
+        deviceApi === api &&
+        pinsApi === pins;
 
     deviceState.syncing = true;
     deviceState.ready = false;
 
     try {
-        const { config, reboot_required } = await api.getConfig();
+        // ---- Main configuration --------------------------------------------
+
+        const { config, reboot_required } =
+            await api.getConfig();
 
         if (!isCurrent()) return;
 
         deviceState.config = config;
         deviceState.rebootRequired = reboot_required;
 
-        const jogInfo = await api.getJogInfo();
-
-        if (!isCurrent()) return;
-
-        deviceState.maxSpeedUsteps = jogInfo.max_speed;
-        deviceState.taskRateHz = jogInfo.task_rate_hz;
+        // ---- Active pin configuration --------------------------------------
 
         const pinReports = await Promise.all(
             config.motors.map((motor) =>
-                api.getPins(motor.index),
+                pins.getPins(motor.index),
             ),
         );
 
@@ -75,6 +127,8 @@ export async function refreshDevice(): Promise<void> {
             deviceState.activePins[motor.index] =
                 pinReports[index].active ?? null;
         });
+
+        // ---- Device information --------------------------------------------
 
         const info = await api.getInfo();
 
@@ -100,7 +154,7 @@ export async function refreshDevice(): Promise<void> {
 }
 
 /**
- * Initializes the device connection and all runtime subscriptions.
+ * Initializes the device connection and all runtime services.
  *
  * An optional transport can be supplied for testing.
  */
@@ -112,15 +166,22 @@ export function openDevice(
 
     // Begin a new lifecycle.
     generation++;
+
     const currentGeneration = generation;
 
-    motionInFlight = false;
-
+    // Create infrastructure.
     transport = adapter ?? new WebSocketTransport();
-    service = new DeviceService(transport);
+
+    // Create all domain services using the same transport.
+    deviceApi = new DeviceService(transport);
+    motionApi = new MotionService(transport);
+    tuningApi = new TuningService(transport);
+    pinsApi = new PinsService(transport);
 
     const activeTransport = transport;
-    const activeService = service;
+    const activeMotionService = motionApi;
+
+    // ---- Transport events -------------------------------------------------
 
     unsubscribe = transport.subscribe((event) => {
         // Ignore events from an old lifecycle.
@@ -131,7 +192,7 @@ export function openDevice(
             return;
         }
 
-        // Communication log
+        // Communication log.
         if (event.kind === 'traffic') {
             deviceState.pushTraffic(
                 event.direction,
@@ -141,7 +202,7 @@ export function openDevice(
             return;
         }
 
-        // Connection status
+        // Connection status.
         const previous = deviceState.status;
 
         deviceState.status = event.status;
@@ -150,6 +211,9 @@ export function openDevice(
         if (event.status !== 'open') {
             deviceState.ready = false;
             deviceState.syncing = false;
+
+            // Feedback polling should only run while connected.
+            activeMotionService.stopMotionPolling();
         }
 
         // A newly established connection requires synchronization.
@@ -158,48 +222,40 @@ export function openDevice(
             previous !== 'open'
         ) {
             deviceState.rebooting = false;
+
+            // Start motion feedback polling.
+            activeMotionService.startMotionPolling(
+                (motion) => {
+                    if (
+                        generation !== currentGeneration ||
+                        motionApi !== activeMotionService
+                    ) {
+                        return;
+                    }
+
+                    deviceState.motion = motion;
+                },
+                (error) => {
+                    if (
+                        generation !== currentGeneration ||
+                        motionApi !== activeMotionService
+                    ) {
+                        return;
+                    }
+
+                    deviceState.lastError =
+                        error instanceof Error
+                            ? error.message
+                            : String(error);
+                },
+            );
+
             void refreshDevice();
         }
 
-        // We deliberately do not attempt to send stopJog() here.
+        // We deliberately do not attempt to send a stop command here.
         // The firmware dead-man mechanism handles communication loss.
     });
-
-    // Start motion polling.
-    motionTimer = setInterval(() => {
-        if (
-            generation !== currentGeneration ||
-            transport !== activeTransport ||
-            service !== activeService ||
-            !deviceState.connected ||
-            motionInFlight
-        ) {
-            return;
-        }
-
-        motionInFlight = true;
-
-        activeService
-            .getMotion()
-            .then(({ motion }) => {
-                if (
-                    generation !== currentGeneration ||
-                    service !== activeService
-                ) {
-                    return;
-                }
-
-                deviceState.motion = motion;
-            })
-            .catch(() => {
-                // A failed poll is retried on the next interval.
-            })
-            .finally(() => {
-                if (generation === currentGeneration) {
-                    motionInFlight = false;
-                }
-            });
-    }, MOTION_POLL_INTERVAL_MS);
 
     // Start the actual connection.
     transport.connect();
@@ -212,27 +268,28 @@ export function closeDevice(): void {
     // Invalidate all outstanding asynchronous operations.
     generation++;
 
-    if (motionTimer) {
-        clearInterval(motionTimer);
-        motionTimer = null;
-    }
+    // Stop motion polling and jog heartbeat.
+    motionApi?.dispose();
 
     // Remove event subscription.
     unsubscribe?.();
     unsubscribe = null;
 
-    // Dispose the service and close the transport.
-    service?.dispose();
+    // Close the transport.
     transport?.disconnect();
 
-    service = null;
+    // Release all service instances.
+    deviceApi = null;
+    motionApi = null;
+    tuningApi = null;
+    pinsApi = null;
     transport = null;
 
-    motionInFlight = false;
-
+    // Reset connection-related state.
     deviceState.status = 'idle';
     deviceState.ready = false;
     deviceState.syncing = false;
+    deviceState.rebooting = false;
 }
 
 /**
@@ -241,26 +298,29 @@ export function closeDevice(): void {
  * The rebooting flag is cleared when the device reconnects.
  */
 export async function rebootDevice(): Promise<void> {
-    const api = deviceService();
+    const motion = motionService();
+    const device = deviceService();
+
     const currentGeneration = generation;
 
     try {
-        await api.stopJog();
+        // Request a controlled stop before rebooting.
+        await motion.stop();
 
         if (
             generation !== currentGeneration ||
-            service !== api
+            deviceApi !== device
         ) {
             return;
         }
 
         deviceState.rebooting = true;
 
-        await api.reboot();
+        await device.reboot();
     } catch (error) {
         if (
             generation !== currentGeneration ||
-            service !== api
+            deviceApi !== device
         ) {
             return;
         }

@@ -1,4 +1,3 @@
-
 <script lang="ts">
     import { onDestroy } from 'svelte';
     import { toast } from 'svelte-sonner';
@@ -9,6 +8,8 @@
     import RotateCw from '@lucide/svelte/icons/rotate-cw';
     import Square from '@lucide/svelte/icons/square';
     import Play from '@lucide/svelte/icons/play';
+
+    import { deviceState } from '$lib/device/device-state.svelte';
 
     import { Badge } from '$lib/components/ui/badge';
     import { Button } from '$lib/components/ui/button';
@@ -52,6 +53,12 @@
             ? String(motionState.motion.direction)
             : '',
     );
+
+    // Keep the UI's degree-move state synchronized with actual feedback.
+    $effect(() => {
+        deviceState.motion;
+        motionState.syncFeedback();
+    });
 
     function onInput(event: Event) {
         draft = (event.currentTarget as HTMLInputElement).value;
@@ -120,7 +127,8 @@
 
         document.removeEventListener('visibilitychange', onVisibility);
 
-        motionState.stop();
+        // Deliberately do not stop motion here.
+        // MotionService owns the jog heartbeat independently of this panel.
     });
 </script>
 
@@ -149,7 +157,7 @@
 
             <div class="flex flex-wrap items-end justify-between gap-4">
                 <div class="space-y-1.5">
-                    <Label for="motion-speed">Commanded</Label>
+                    <Label for="motion-speed">Configured max speed</Label>
 
                     <div class="flex items-center gap-2">
                         <Button
@@ -209,7 +217,7 @@
                     max={Math.max(1, motionState.maxDegreesPerSecond)}
                     step={1}
                     disabled={motionState.isMoving}
-                    aria-label="Speed in degrees per second"
+                    aria-label="Maximum speed in degrees per second"
                     class="jog-slider"
             />
 
@@ -222,6 +230,56 @@
                     {motionState.modeLabel}
                 </Badge>
             </div>
+        </CardContent>
+    </Card>
+
+    <!-- Position -->
+
+    <Card>
+        <CardHeader>
+            <CardTitle>Position</CardTitle>
+            <CardDescription>
+                Current motor angle
+            </CardDescription>
+        </CardHeader>
+
+        <CardContent class="space-y-3">
+            {#if motionState.scope === 'both'}
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="rounded-md border p-3 text-center">
+                        <div class="text-xs text-muted-foreground">M1</div>
+                        <div class="text-2xl font-semibold tabular-nums">
+                            {motionState.position.m1.toFixed(2)}°
+                        </div>
+                    </div>
+
+                    <div class="rounded-md border p-3 text-center">
+                        <div class="text-xs text-muted-foreground">M2</div>
+                        <div class="text-2xl font-semibold tabular-nums">
+                            {motionState.position.m2.toFixed(2)}°
+                        </div>
+                    </div>
+                </div>
+            {:else}
+                <div class="rounded-md border p-3 text-center">
+                    <div class="text-xs text-muted-foreground">
+                        {motionState.scope === 'm1' ? 'M1' : 'M2'}
+                    </div>
+
+                    <div class="text-3xl font-semibold tabular-nums">
+                        {motionState.primaryPosition.toFixed(2)}°
+                    </div>
+                </div>
+            {/if}
+
+            <Button
+                    variant="outline"
+                    class="w-full"
+                    disabled={!motionState.canMove || motionState.isMoving}
+                    onclick={() => motionState.setZero()}
+            >
+                Set zero position
+            </Button>
         </CardContent>
     </Card>
 

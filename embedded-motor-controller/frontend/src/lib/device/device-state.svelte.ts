@@ -1,4 +1,3 @@
-
 import type {
     ConnectionStatus,
     DeviceInfo,
@@ -15,23 +14,38 @@ export interface TrafficLine {
 
 const TRAFFIC_CAP = 300;
 
+function createInitialMotion(): DeviceMotion {
+    return {
+        motors: {
+            m1: {
+                angle_deg: 0,
+                velocity_deg_s: 0,
+                moving: false,
+            },
+            m2: {
+                angle_deg: 0,
+                velocity_deg_s: 0,
+                moving: false,
+            },
+        },
+    };
+}
+
 class DeviceState {
     status = $state<ConnectionStatus>('idle');
 
     config = $state<MotorConfigSet | null>(null);
 
-    activePins = $state<(MotorPins | null)[]>([null, null]);
+    activePins = $state<(MotorPins | null)[]>([
+        null,
+        null,
+    ]);
 
-    motion = $state<DeviceMotion>({
-        current: 0,
-        target: 0,
-        profile: 0,
-    });
+    motion = $state<DeviceMotion>(
+        createInitialMotion(),
+    );
 
     info = $state<DeviceInfo | null>(null);
-
-    maxSpeedUsteps = $state(20000);
-    taskRateHz = $state(100);
 
     rebootRequired = $state(false);
     rebooting = $state(false);
@@ -43,13 +57,18 @@ class DeviceState {
 
     traffic = $state<TrafficLine[]>([]);
 
-    readonly connected = $derived(this.status === 'open');
+    readonly connected = $derived(
+        this.status === 'open',
+    );
 
     motor(index: number) {
         return this.config?.motors[index] ?? null;
     }
 
-    pushTraffic(direction: 'out' | 'in', text: string) {
+    pushTraffic(
+        direction: 'out' | 'in',
+        text: string,
+    ) {
         this.traffic.push({
             at: Date.now(),
             direction,

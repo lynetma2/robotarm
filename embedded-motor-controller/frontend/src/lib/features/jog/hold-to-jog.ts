@@ -1,4 +1,3 @@
-
 import { motionState } from './motion-state.svelte';
 import type { JogDirection } from './motion.types';
 
@@ -32,12 +31,3 @@ export function createHoldHandlers(direction: JogDirection) {
         },
     };
 }
-
-// Global release handling.
-
-function endMomentaryJog() {
-    motionState.endJog();
-}
-
-window.addEventListener('pointerup', endMomentaryJog);
-window.addEventListener('pointercancel', endMomentaryJog);
