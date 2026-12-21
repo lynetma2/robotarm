@@ -7,7 +7,7 @@ import {
     SCOPE_BY_PROFILE,
     type JogDirection,
     type JogMode,
-    type ScopeKey, type DegreeScopeKey,
+    type ScopeKey, type DegreeMode,
 } from './jog.types';
 
 function ustepsPerRev(motor: MotorConfig | null): number {
@@ -27,6 +27,13 @@ class JogState {
     momentary = $state<JogDirection | 0>(0);
     latched = $state<JogDirection | 0>(0);
 
+    degreeMode = $state<DegreeMode>('moveAmount');
+
+    moveAmount = $state(90);
+    moveTo = $state(0);
+
+    degreeRunning = $state(false);
+
     readonly scope = $derived(
         SCOPE_BY_PROFILE[deviceState.motion.profile] ?? 'm1',
     );
@@ -39,6 +46,12 @@ class JogState {
 
     readonly divisor = $derived(
         ustepsPerRev(deviceState.motor(this.primaryId)),
+    );
+
+    readonly degreeValue = $derived(
+        this.degreeMode === 'moveTo'
+            ? this.moveTo
+            : this.moveAmount
     );
 
     /** BOTH is capped by the most restrictive motor. */
@@ -56,7 +69,7 @@ class JogState {
 
     readonly speedUsteps = $derived(Math.round(this.rps * this.divisor));
 
-    readonly mode = $derived<JogMode>(
+    readonly jogMode = $derived<JogMode>(
         this.momentary ? 'momentary' : this.latched ? 'latched' : 'idle',
     );
 
@@ -86,7 +99,7 @@ class JogState {
 
         this.speedRps = Math.max(0, Math.min(value, this.maxRps));
 
-        if (this.mode !== 'idle') {
+        if (this.jogMode !== 'idle') {
             deviceService().setJogSpeed(this.speedUsteps);
         }
     }
@@ -135,7 +148,7 @@ class JogState {
     }
 
     stopAll(): void {
-        const wasMoving = this.mode !== 'idle';
+        const wasMoving = this.jogMode !== 'idle';
 
         this.momentary = 0;
         this.latched = 0;
@@ -144,6 +157,23 @@ class JogState {
             deviceService().stopJog();
         }
     }
+
+    setDegreeMode(mode: DegreeMode): void {
+        this.degreeMode = mode;
+    }
+
+    setMoveAmount(value: number): void {
+        if (!Number.isFinite(value) || value <= 0) return;
+
+        this.moveAmount = value;
+    }
+
+    setMoveTo(value: number): void {
+        if (!Number.isFinite(value)) return;
+
+        this.moveTo = value;
+    }
+
 }
 
 export const jogState = new JogState();

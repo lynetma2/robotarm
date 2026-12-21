@@ -7,6 +7,7 @@
     import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
     import RotateCw from '@lucide/svelte/icons/rotate-cw';
     import Square from '@lucide/svelte/icons/square';
+    import Play from '@lucide/svelte/icons/play';
 
     import { Badge } from '$lib/components/ui/badge';
     import { Button } from '$lib/components/ui/button';
@@ -22,7 +23,6 @@
     import MotorScopeSelect from './MotorScopeSelect.svelte';
     import type { JogDirection } from './jog.types';
     import DegreeScopeSelect from "$lib/features/jog/DegreeScopeSelect.svelte";
-    import {tuningState} from "$lib/features/tuning/tuning-state.svelte";
 
     const ccwHold = createHoldHandlers(-1);
     const cwHold = createHoldHandlers(1);
@@ -70,6 +70,28 @@
     function stopEverything() {
         jogState.stopAll();
         toast.warning('All motion stopped');
+    }
+
+    function onDegreeValueChange(event: any) {
+        const raw = event.currentTarget.value;
+        if (raw === '') return;
+
+        const value = Number(raw);
+        if (!Number.isFinite(value)) return;
+
+        if (jogState.degreeMode === 'moveTo') {
+            jogState.setMoveTo(value);
+        } else {
+            jogState.setMoveAmount(value);
+        }
+    }
+
+    function startDegreeRun() {
+
+    }
+
+    function stopDegreeRun() {
+
     }
 
     const onWindowBlur = () => jogState.stopAll();
@@ -193,7 +215,7 @@
             <div class="flex items-center justify-between gap-3">
                 <span class="text-sm text-muted-foreground">State</span>
 
-                <Badge variant={jogState.mode === 'idle' ? 'secondary' : 'default'}>
+                <Badge variant={jogState.jogMode === 'idle' ? 'secondary' : 'default'}>
                     {modeLabel}
                 </Badge>
             </div>
@@ -286,20 +308,24 @@
                     id={`degree-input`}
                     type="number"
                     step={'1'}
-                    value={jogState.degreeAmount}
+                    min={jogState.degreeMode === 'moveAmount' ? 1 : undefined}
+                    value={jogState.degreeValue}
+                    oninput={onDegreeValueChange}
             />
 
             <Button
                     class="h-12 w-full"
-                    onclick={stopEverything}
+                    disabled={!jogState.canJog || jogState.degreeRunning}
+                    onclick={startDegreeRun}
             >
-                <Square class="size-3.5 fill-current" />
+                <Play class="size-3.5 fill-current" />
                 RUN
             </Button>
 
             <Button
                     class="h-12 w-full bg-destructive text-white text-sm font-bold tracking-widest hover:bg-destructive/90"
-                    onclick={stopEverything}
+                    disabled={!jogState.degreeRunning}
+                    onclick={stopDegreeRun}
             >
                 <Square class="size-3.5 fill-current" />
                 STOP

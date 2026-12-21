@@ -3,9 +3,9 @@
     import * as ToggleGroup from '$lib/components/ui/toggle-group';
 
     import { jogState } from './jog-state.svelte';
-    import type {DegreeScopeKey, ScopeKey} from './jog.types';
+    import type {DegreeMode, ScopeKey} from './jog.types';
 
-    const options: { key: DegreeScopeKey; label: string }[] = [
+    const options: { key: DegreeMode; label: string }[] = [
         { key: 'moveTo', label: 'Move to degree' },
         { key: 'moveAmount', label: 'Move amount of degrees' }
     ];
@@ -18,16 +18,16 @@
         // A motor must always be selected; ignore the deselect click.
         if (!value) return;
 
-        jogState.setDegreeScope(value as DegreeScopeKey);
+        jogState.setDegreeMode(value as DegreeMode);
     }
 </script>
 
 <ToggleGroup.Root
         type="single"
-        value={jogState.degreeScope}
+        value={jogState.degreeMode}
         onValueChange={onChange}
         disabled={!deviceState.connected}
-        aria-label="Degree scope"
+        aria-label="Degree mode"
         class="gap-1 rounded-none bg-transparent p-0 shadow-none"
 >
     {#each options as option (option.key)}
