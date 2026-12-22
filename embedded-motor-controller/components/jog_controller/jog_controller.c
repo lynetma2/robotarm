@@ -10,6 +10,7 @@ typedef enum { PROFILE_MOTOR_1 = 0, PROFILE_MOTOR_2, PROFILE_BOTH } jog_profile_
 #define PROFILE_COUNT 3
 
 static jog_profile_t s_profile = PROFILE_MOTOR_1;
+static bool s_local_active = false;
 
 static const uint8_t s_profile_color[PROFILE_COUNT][3] = {
     [PROFILE_MOTOR_1] = { 255, 0, 0 },
@@ -61,8 +62,18 @@ void jog_controller_post_input(const jog_input_state_t *input)
     uint8_t sel = profile_mask(s_profile);
     uint8_t other = (uint8_t)(MOTION_MOTOR_BOTH & ~sel);
 
-    motion_controller_set_velocity(sel, input->target_speed);
-    if (other) motion_controller_set_velocity(other, 0);
+    if (input->source_active) {
+        // Physical input actively commanding: hard override.
+        motion_controller_set_velocity(sel, input->target_speed);
+        if (other) motion_controller_set_velocity(other, 0);
+        s_local_active = true;
+    } else if (s_local_active) {
+        // Release edge: controlled stop once, then stay quiet so WS commands persist.
+        motion_controller_stop(sel);
+        if (other) motion_controller_stop(other);
+        s_local_active = false;
+    }
+    // Steady inactive: ignore (do not clobber WS-driven motion).
 }
 
 void jog_controller_get_motion(jog_motion_t *out)
@@ -71,7 +82,7 @@ void jog_controller_get_motion(jog_motion_t *out)
     motion_feedback_t fb;
     motion_controller_get_feedback(&fb);
     uint8_t idx = (s_profile == PROFILE_MOTOR_2) ? 1 : 0;
-    out->current_speed = (int32_t)fb.m[idx].velocity_deg_s;  // legacy display; replaced in 3.4
+    out->current_speed = (int32_t)fb.m[idx].velocity_deg_s;  // legacy display; unused by new WS
     out->target_speed  = out->current_speed;
     out->profile       = (uint8_t)s_profile;
 }

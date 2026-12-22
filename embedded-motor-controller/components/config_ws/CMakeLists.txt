@@ -16,6 +16,6 @@ endif()
 idf_component_register(
         SRCS "config_ws.c"
         INCLUDE_DIRS "include"
-        REQUIRES motor_config_service motor_manager motor_config jog_controller
+        REQUIRES motor_config_service motor_manager motor_config jog_controller motion_controller device_protocol
         wifi_input esp_http_server
         EMBED_TXTFILES "www/index.html")
