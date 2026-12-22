@@ -29,6 +29,13 @@ esp_err_t motor_manager_apply_settings(motor_manager_id_t motor, const tmc_setti
 /** The pins/backend actually used at init (the "active" hardware config). */
 esp_err_t motor_manager_get_pins(motor_manager_id_t motor, motor_pins_t *out);
 
+/**
+ * Cumulative signed microstep position for the STEP/DIR backend.
+ * Returns ESP_ERR_NOT_SUPPORTED for the UART backend (its position is derived
+ * by velocity integration in the motion controller, not counted here).
+ */
+esp_err_t motor_manager_get_position(motor_manager_id_t motor, int64_t *out_steps);
+
 typedef struct {
     tmc_settings_t effective;
     uint32_t       verified_fields;

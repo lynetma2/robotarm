@@ -1,7 +1,3 @@
-//
-// Created by 99sun on 09-12-2026.
-//
-
 #include "motor_manager.h"
 #include "app_config.h"
 #include "tmc2209_dev.h"
@@ -65,7 +61,7 @@ static esp_err_t motor_init(motor_t *m, const motor_pins_t *p,
     ESP_RETURN_ON_ERROR(tmc2209_set_run_current(&m->dev, t->run_current_ma), TAG, "run current");
     ESP_RETURN_ON_ERROR(tmc2209_set_hold_current(&m->dev, t->hold_current_ma), TAG, "hold current");
     ESP_RETURN_ON_ERROR(tmc2209_set_microsteps(&m->dev, t->microsteps), TAG, "microsteps");
-    ESP_RETURN_ON_ERROR(tmc2209_set_stealthchop(&m->dev, t->stealthchop), TAG, "stealthchop");
+    ESP_RETURN_ON_ERROR(tmc2209_set_stealthchop(&m->dev, t->stealthchop), TAG, "chop");
 
     if (m->mode == HW_MOTION_STEPDIR) {
         ESP_RETURN_ON_ERROR(tmc2209_stepdir_init(&m->dev), TAG, "stepdir init");
@@ -131,6 +127,20 @@ esp_err_t motor_manager_get_pins(motor_manager_id_t motor, motor_pins_t *out)
     if (motor >= MOTOR_MANAGER_COUNT || out == NULL) return ESP_ERR_INVALID_ARG;
     *out = s_active_pins[motor];
     return ESP_OK;
+}
+
+esp_err_t motor_manager_get_position(motor_manager_id_t motor, int64_t *out_steps)
+{
+    if (motor >= MOTOR_MANAGER_COUNT || out_steps == NULL) return ESP_ERR_INVALID_ARG;
+    motor_t *m = &s_motors[motor];
+
+    if (m->mode == HW_MOTION_STEPDIR) {
+        return tmc2209_stepdir_get_position(&m->dev, out_steps);
+    }
+
+    /* UART backend: position comes from velocity integration in motion_controller. */
+    *out_steps = 0;
+    return ESP_ERR_NOT_SUPPORTED;
 }
 
 esp_err_t motor_manager_read_state(motor_manager_id_t motor, motor_manager_report_t *out_report)
