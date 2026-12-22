@@ -54,7 +54,8 @@ esp_err_t motor_config_service_init(const motor_config_service_deps_t *deps)
     }
 
     if (use_defaults) {
-        ESP_LOGI(TAG, "Loading board defaults.");
+        ESP_LOGI(TAG, "Clearing stored config and loading board defaults.");
+        if (s_store->erase) s_store->erase(s_store->ctx);   // test device: wipe stale blob
         load_defaults();
         s_store->save(s_store->ctx, &s_config);
     }
@@ -188,7 +189,7 @@ esp_err_t motor_config_service_update_mechanics(uint8_t motor_index, uint32_t fi
                  m->full_steps_per_rev, (double)m->gear_ratio);
         result->status = ESP_ERR_INVALID_ARG;
         return result->status;
-        }
+    }
 
     motor_cfg_set_report_t rep;
     if (motor_cfg_validate_set(&candidate, s_reserved, s_reserved_count, &rep) != MOTOR_CFG_OK) {

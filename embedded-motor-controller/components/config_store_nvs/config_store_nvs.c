@@ -9,7 +9,6 @@
 #include "esp_crc.h"
 #include <string.h>
 #include <stddef.h>
-#include "motor_config_migrate.h"
 
 static const char *TAG = "cfg_nvs";
 #define NVS_NAMESPACE "motor_cfg"
@@ -38,8 +37,11 @@ static esp_err_t nvs_load(void *ctx, motor_config_set_t *out) {
     }
 
     const size_t header_len = offsetof(nvs_config_blob_t, payload);
-    if (required < header_len || required > sizeof(nvs_config_blob_t)) {
+    if (required != sizeof(nvs_config_blob_t)) {
+        // Wrong size => a different (old) schema layout. Test device: ignore it.
         nvs_close(handle);
+        ESP_LOGW(TAG, "Stored blob size %u != expected %u -> ignoring",
+                 (unsigned)required, (unsigned)sizeof(nvs_config_blob_t));
         return ESP_ERR_NOT_FOUND;
     }
 
@@ -51,19 +53,22 @@ static esp_err_t nvs_load(void *ctx, motor_config_set_t *out) {
     nvs_config_blob_t *blob = (nvs_config_blob_t *)buf;
     if (blob->magic != NVS_MAGIC) return ESP_ERR_NOT_FOUND;
 
-    size_t payload_len = required - header_len;
-    uint32_t calc_crc = esp_crc32_le(UINT32_MAX, buf + header_len, payload_len);
+    uint32_t calc_crc = esp_crc32_le(UINT32_MAX, buf + header_len, sizeof(motor_config_set_t));
     if (calc_crc != blob->crc32) {
         ESP_LOGE(TAG, "CRC32 mismatch! NVS config corrupted.");
         return ESP_ERR_INVALID_CRC;
     }
 
-    motor_cfg_status_t st = motor_config_migrate(buf + header_len, payload_len, out);
-    if (st != MOTOR_CFG_OK) {
-        ESP_LOGW(TAG, "Unsupported/corrupt config schema (status %d)", st);
+    // No migration on the test device: accept only the exact current schema.
+    uint32_t schema;
+    memcpy(&schema, buf + header_len, sizeof(schema));
+    if (schema != MOTOR_CONFIG_SCHEMA_VERSION) {
+        ESP_LOGW(TAG, "Stored schema v%lu != current v%u -> clearing",
+                 (unsigned long)schema, (unsigned)MOTOR_CONFIG_SCHEMA_VERSION);
         return ESP_ERR_NOT_FOUND;
     }
 
+    memcpy(out, buf + header_len, sizeof(motor_config_set_t));
     ESP_LOGI(TAG, "Loaded config from NVS (schema v%lu, rev %lu).",
              (unsigned long)out->schema_version, (unsigned long)out->revision);
     return ESP_OK;
