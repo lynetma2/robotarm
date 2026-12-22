@@ -44,7 +44,7 @@ typedef enum {
 #define HW_MOT1_STEP_GPIO     39
 #define HW_MOT1_DIR_GPIO      38
 
-#define HW_MOT1_MOTION_MODE   HW_MOTION_UART
+#define HW_MOT1_MOTION_MODE   HW_MOTION_STEPDIR
 
 // ============================================================
 // Motor 2 (dedicated UART bus) — adjust to your wiring!
@@ -55,7 +55,7 @@ typedef enum {
 #define HW_MOT2_EN_GPIO       4
 #define HW_MOT2_STEP_GPIO     1
 #define HW_MOT2_DIR_GPIO      2
-#define HW_MOT2_MOTION_MODE   HW_MOTION_UART
+#define HW_MOT2_MOTION_MODE   HW_MOTION_STEPDIR
 
 // ============================================================
 // Jog tuning

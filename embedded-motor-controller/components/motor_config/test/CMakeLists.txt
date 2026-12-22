@@ -6,6 +6,7 @@ add_executable(motor_config_tests
         test_motor_config.c
         ../motor_config_validate.c
         ../motor_config_defaults.c
+        ../motor_config_derive.c
 )
 target_include_directories(motor_config_tests PRIVATE ../include)
 
