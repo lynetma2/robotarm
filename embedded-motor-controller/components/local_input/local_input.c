@@ -18,7 +18,7 @@
 
 static const char *TAG = "local_input";
 
-#define LOCAL_TASK_RATE_HZ   JOG_TASK_RATE_HZ
+#define LOCAL_TASK_RATE_HZ   MOTION_TASK_RATE_HZ
 #define POT_DEADBAND_DEG_S   5.0f
 #define POT_SETTLE_US        (2500LL * 1000)
 

@@ -2,7 +2,7 @@
 // Created by 99sun on 09-12-2026.
 //
 
-#include "config_ws.h"
+#include "device_ws.h"
 #include "esp_http_server.h"
 #include "cJSON.h"
 #include "esp_log.h"
@@ -18,7 +18,7 @@
 
 #include "app_config.h"
 
-static const char* TAG = "config_ws";
+static const char* TAG = "device_ws";
 
 extern const uint8_t* index_html_start[] asm("_binary_index_html_start");
 
@@ -554,7 +554,7 @@ static esp_err_t ws_handler(httpd_req_t* req)
     return ret;
 }
 
-esp_err_t config_ws_init(void)
+esp_err_t device_ws_init(void)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;

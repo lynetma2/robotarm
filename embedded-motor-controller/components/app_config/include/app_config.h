@@ -61,10 +61,6 @@ typedef enum {
 // Jog tuning
 // ============================================================
 #define HW_UART_BAUD          115200
-#define JOG_MIN_SPEED         100       // usteps/s at pot minimum
-#define JOG_MAX_SPEED         20000     // usteps/s at pot maximum
-#define JOG_ACCEL             100000    // usteps/s^2
-#define JOG_TASK_RATE_HZ      100
 
 // ============================================================
 // WiFi SoftAP
@@ -73,6 +69,9 @@ typedef enum {
 #define HW_WIFI_AP_PASSWORD   "motorbench123"   // >= 8 chars for WPA2
 #define HW_WIFI_AP_CHANNEL    6
 #define HW_WIFI_AP_MAX_CONN   4
+
+// Motion task tick rate (per-motor ramp / dead-man / local input)
+#define MOTION_TASK_RATE_HZ   100
 
 #ifdef __cplusplus
 }

@@ -1,7 +1,6 @@
 //
 // Created by 99sun on 09-12-2026.
 //
-
 #include <string.h>
 #include "motor_config_defaults.h"
 
@@ -13,26 +12,15 @@ void motor_cfg_defaults_motor(motor_config_t *out)
         .run_current_ma = 800, .hold_current_ma = 400, .hold_delay = 6,
         .microsteps = 16, .stealthchop = false, .tpwmthrs = 0, .dir_invert = false,
     };
-
-    /* LEGACY µsteps limits — kept so the old jog stack behaves exactly as before. */
-    out->limits = (motion_limits_t){
-        .max_speed_usteps_s = 16000,
-        .accel_usteps_s2    = 8000,
-        .min_speed_usteps_s = MOTION_DEFAULT_MIN_SPEED,
-        .decel_usteps_s2    = 8000,
-    };
-
-    /* NEW canonical deg/s config (output shaft). */
     out->limits_deg = (motion_limits_deg_t){
-        .max_speed_deg_s = 720.0f,   /* hard ceiling: 2 rev/s */
-        .min_speed_deg_s = 10.0f,    /* pot floor */
+        .max_speed_deg_s = 720.0f,
+        .min_speed_deg_s = 10.0f,
     };
     out->profile = (motion_profile_t){
-        .max_speed_deg_s      = 360.0f,  /* nominal: 1 rev/s */
-        .acceleration_deg_s2  = 720.0f,
-        .deceleration_deg_s2  = 720.0f,
+        .max_speed_deg_s = 360.0f,
+        .acceleration_deg_s2 = 720.0f,
+        .deceleration_deg_s2 = 720.0f,
     };
-
     out->mechanics = (motor_mechanics_t){
         .full_steps_per_rev = MOTOR_MECH_DEFAULT_FULL_STEPS,
         .gear_ratio = MOTOR_MECH_DEFAULT_GEAR_RATIO,

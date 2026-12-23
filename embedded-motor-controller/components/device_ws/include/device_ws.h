@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-esp_err_t config_ws_init(void);
+esp_err_t device_ws_init(void);
 
 #ifdef __cplusplus
 }

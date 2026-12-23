@@ -11,7 +11,7 @@
 #include "motor_config_service.h"
 #include "config_console.h"
 #include "wifi_ap.h"
-#include "config_ws.h"
+#include "device_ws.h"
 #include "board_profile.h"
 #include "motion_controller.h"
 #include "local_input.h"
@@ -65,7 +65,7 @@ void app_main(void)
     local_input_start();
 
     ESP_ERROR_CHECK(wifi_ap_init());
-    ESP_ERROR_CHECK(config_ws_init());
+    ESP_ERROR_CHECK(device_ws_init());
     ESP_ERROR_CHECK(config_console_init());
 
     if (motor_config_service_reboot_required()) {

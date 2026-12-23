@@ -145,9 +145,9 @@ static void tick_motor(uint8_t idx, const motor_config_t *cfg, float dt, int64_t
 
 static void motion_task(void *arg)
 {
-    const float dt = 1.0f / (float)JOG_TASK_RATE_HZ;
+    const float dt = 1.0f / (float)MOTION_TASK_RATE_HZ;
     TickType_t last = xTaskGetTickCount();
-    const TickType_t period = pdMS_TO_TICKS(1000 / JOG_TASK_RATE_HZ);
+    const TickType_t period = pdMS_TO_TICKS(1000 / MOTION_TASK_RATE_HZ);
 
     for (;;) {
         motor_config_set_t cfg;

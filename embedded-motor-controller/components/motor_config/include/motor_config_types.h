@@ -1,7 +1,3 @@
-//
-// Created by 99sun on 09-12-2026.
-//
-
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
@@ -11,13 +7,12 @@
 extern "C" {
 #endif
 
-#define MOTOR_CONFIG_SCHEMA_VERSION 4u   /* bumped: deg/s profile + limits added */
+#define MOTOR_CONFIG_SCHEMA_VERSION 4u
 #define MOTOR_CONFIG_MAX_MOTORS     4u
 #define MOTOR_GPIO_UNSET            (-1)
 
 #define MOTOR_MECH_DEFAULT_FULL_STEPS 200u
 #define MOTOR_MECH_DEFAULT_GEAR_RATIO 1.0f
-#define MOTION_DEFAULT_MIN_SPEED      100
 
 typedef enum {
     MOTOR_CFG_OK = 0,
@@ -47,36 +42,16 @@ typedef struct {
     bool     dir_invert;
 } tmc_settings_t;
 
-/* ---- LEGACY (transitional): µsteps limits, used only by the old jog stack.
-   Removed in the motion step once consumers move to the deg/s fields below. ---- */
-typedef enum {
-    LIM_F_MAX_SPEED = 1u << 0,
-    LIM_F_ACCEL     = 1u << 1,
-    LIM_F_MIN_SPEED = 1u << 2,
-    LIM_F_DECEL     = 1u << 3,
-} limits_field_t;
-
-typedef struct {
-    int32_t max_speed_usteps_s;
-    int32_t accel_usteps_s2;
-    int32_t min_speed_usteps_s;
-    int32_t decel_usteps_s2;
-} motion_limits_t;
-
-/* ---- NEW canonical config: output-shaft degrees/s ---- */
-
-/* Safety ceiling + pot floor. */
 typedef enum {
     LIMDEG_F_MAX_SPEED = 1u << 0,
     LIMDEG_F_MIN_SPEED = 1u << 1,
 } limits_deg_field_t;
 
 typedef struct {
-    float max_speed_deg_s;   /* hard ceiling, clamps all sources */
-    float min_speed_deg_s;   /* pot floor / minimum non-zero speed */
+    float max_speed_deg_s;
+    float min_speed_deg_s;
 } motion_limits_deg_t;
 
-/* Normal operating behaviour for jog / positioning. */
 typedef enum {
     PROF_F_MAX_SPEED = 1u << 0,
     PROF_F_ACCEL     = 1u << 1,
@@ -128,9 +103,8 @@ typedef enum {
 
 typedef struct {
     tmc_settings_t      tmc;
-    motion_limits_t     limits;      /* LEGACY µsteps — removed in motion step */
-    motion_limits_deg_t limits_deg;  /* NEW canonical safety ceiling + pot floor */
-    motion_profile_t    profile;     /* NEW canonical operating behaviour */
+    motion_limits_deg_t limits_deg;
+    motion_profile_t    profile;
     motor_pins_t        pins;
     motor_mechanics_t   mechanics;
 } motor_config_t;
@@ -150,9 +124,8 @@ typedef enum {
 
 typedef struct {
     uint32_t tmc_rejected;
-    uint32_t limits_rejected;       /* legacy */
-    uint32_t limits_deg_rejected;   /* new */
-    uint32_t profile_rejected;      /* new */
+    uint32_t limits_deg_rejected;
+    uint32_t profile_rejected;
     uint32_t pins_rejected;
     uint32_t warnings;
 } motor_cfg_motor_report_t;
