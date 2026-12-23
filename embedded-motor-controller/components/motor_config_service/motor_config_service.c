@@ -460,10 +460,14 @@ esp_err_t motor_config_service_update_profile(uint8_t motor_index, uint32_t fiel
     }
 
     s_config = candidate;
-    s_config.revision++;
+    if (persist) {
+        s_config.revision++;
+        result->status = commit_locked();
+    } else {
+        result->status = ESP_OK;
+    }
     result->new_revision = s_config.revision;
     result->reboot_required = reboot_required_locked();
-    result->status = persist ? commit_locked() : ESP_OK;
     UNLOCK();
     return result->status;
 }

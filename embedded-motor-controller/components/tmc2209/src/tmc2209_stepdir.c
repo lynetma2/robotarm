@@ -17,7 +17,7 @@
 static const char *TAG = "tmc2209_stepdir";
 
 #define STEPDIR_RESOLUTION_HZ  1000000u
-#define STEPDIR_BUF_MAX       64u
+#define STEPDIR_BUF_MAX        48u
 #define STEPDIR_MIN_RATE       16u
 #define STEPDIR_MAX_RATE       100000u
 #define STEPDIR_INFINITE       INT64_MAX

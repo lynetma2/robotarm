@@ -6,7 +6,6 @@ idf_component_register(SRCS
                        INCLUDE_DIRS
                             ""
                        REQUIRES
-                            jog_controller
                             local_input
                             app_config
                             motor_config
@@ -15,6 +14,6 @@ idf_component_register(SRCS
                             config_console
                             wifi_ap
                             config_ws
-                            wifi_input
                             board_profile
+                            motion_controller
 )

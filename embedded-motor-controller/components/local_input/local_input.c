@@ -1,127 +1,186 @@
 //
-// Created by 99sun on 09-12-2026.
+// local_input.c — buttons jog via motion_controller; pot edits profile.max_speed
 //
-
 #include "local_input.h"
 #include "app_config.h"
 #include "pot.h"
 #include "app_buttons.h"
+#include "rgb_led.h"
+#include "motion_controller.h"
 #include "motor_config_service.h"
+#include "motor_config_types.h"
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_check.h"
 
 static const char *TAG = "local_input";
 
-// ============================================================
-// Private State (Hidden from the rest of the app)
-// ============================================================
+#define LOCAL_TASK_RATE_HZ   JOG_TASK_RATE_HZ
+#define POT_DEADBAND_DEG_S   5.0f
+#define POT_SETTLE_US        (2500LL * 1000)
+
+typedef enum { SEL_M1 = 0, SEL_M2, SEL_BOTH } local_sel_t;
+#define SEL_COUNT 3
+
 static pot_t *s_pot = NULL;
 static volatile bool s_btn1_clicked = false;
 static volatile bool s_btn2_held = false;
 static volatile bool s_btn3_held = false;
 
-// ============================================================
-// Helpers
-// ============================================================
-static int32_t pot_to_speed(float f)
-{
-    if (f < 0.0f) f = 0.0f;
-    if (f > 1.0f) f = 1.0f;
+static local_sel_t s_sel = SEL_M1;
+static bool s_jog_active = false;
+static bool s_led_ok = false;
 
-    int32_t lo = JOG_MIN_SPEED, hi = JOG_MAX_SPEED;
-    motion_limits_t lim;
-    if (motor_config_service_common_limits(&lim) == ESP_OK) {
-        lo = lim.min_speed_usteps_s;
-        hi = lim.max_speed_usteps_s;
+static float s_applied[2];
+static float s_persisted[2];
+static int64_t s_last_change_us[2];
+
+static const uint8_t s_sel_color[SEL_COUNT][3] = {
+    [SEL_M1]   = { 255, 0, 0 },
+    [SEL_M2]   = { 0, 0, 255 },
+    [SEL_BOTH] = { 255, 0, 255 },
+};
+
+static uint8_t sel_mask(local_sel_t s)
+{
+    switch (s) {
+        case SEL_M1: return MOTION_MOTOR_1_BIT;
+        case SEL_M2: return MOTION_MOTOR_2_BIT;
+        default:     return MOTION_MOTOR_BOTH;
     }
-    if (hi < lo) hi = lo;
-    return lo + (int32_t)(f * (float)(hi - lo));
 }
 
-// ============================================================
-// Button Callbacks (Run in iot_button task: keep them trivial!)
-// ============================================================
-static void on_btn1_single_click(void *arg, void *usr_data)
+static void show_sel(void)
 {
-    s_btn1_clicked = true;
+    if (!s_led_ok) return;
+    rgb_led_set(s_sel_color[s_sel][0], s_sel_color[s_sel][1], s_sel_color[s_sel][2]);
 }
 
-static void on_btn2_down(void *arg, void *usr_data) { s_btn2_held = true; }
-static void on_btn2_up(void *arg, void *usr_data)   { s_btn2_held = false; }
-static void on_btn3_down(void *arg, void *usr_data) { s_btn3_held = true; }
-static void on_btn3_up(void *arg, void *usr_data)   { s_btn3_held = false; }
+static float fabsf_local(float x) { return x < 0 ? -x : x; }
 
-// ============================================================
-// jog_input_provider_t Implementation
-// ============================================================
-static esp_err_t local_init(void)
+static void on_btn1_single_click(void *arg, void *usr) { s_btn1_clicked = true; }
+static void on_btn2_down(void *arg, void *usr) { s_btn2_held = true; }
+static void on_btn2_up(void *arg, void *usr)   { s_btn2_held = false; }
+static void on_btn3_down(void *arg, void *usr) { s_btn3_held = true; }
+static void on_btn3_up(void *arg, void *usr)   { s_btn3_held = false; }
+
+static void pot_update_profile(uint8_t mask, int64_t now)
+{
+    float f = 0.0f;
+    if (pot_read(s_pot, &f) != ESP_OK) return;
+    if (f < 0) f = 0;
+    if (f > 1) f = 1;
+
+    for (uint8_t i = 0; i < 2; i++) {
+        if (!(mask & (1u << i))) continue;
+
+        motion_limits_deg_t lim;
+        if (motor_config_service_get_limits_deg(i, &lim) != ESP_OK) continue;
+        float lo = lim.min_speed_deg_s, hi = lim.max_speed_deg_s;
+        if (hi < lo) hi = lo;
+        float target = lo + f * (hi - lo);
+
+        if (fabsf_local(target - s_applied[i]) > POT_DEADBAND_DEG_S) {
+            motion_profile_t p = { .max_speed_deg_s = target };
+            config_update_result_t r;
+            if (motor_config_service_update_profile(i, PROF_F_MAX_SPEED, &p,
+                                                    true, false, &r) == ESP_OK) {
+                s_applied[i] = target;
+                s_last_change_us[i] = now;
+            }
+        }
+
+        if ((now - s_last_change_us[i]) > POT_SETTLE_US &&
+            fabsf_local(s_applied[i] - s_persisted[i]) > POT_DEADBAND_DEG_S) {
+            motion_profile_t p = { .max_speed_deg_s = s_applied[i] };
+            config_update_result_t r;
+            if (motor_config_service_update_profile(i, PROF_F_MAX_SPEED, &p,
+                                                    true, true, &r) == ESP_OK) {
+                s_persisted[i] = s_applied[i];
+                ESP_LOGI(TAG, "pot profile persisted motor %u: %.1f deg/s", i, s_applied[i]);
+            }
+        }
+    }
+}
+
+static void local_task(void *arg)
+{
+    const TickType_t period = pdMS_TO_TICKS(1000 / LOCAL_TASK_RATE_HZ);
+    TickType_t last = xTaskGetTickCount();
+
+    for (uint8_t i = 0; i < 2; i++) {
+        motion_profile_t p;
+        if (motor_config_service_get_profile(i, &p) == ESP_OK) {
+            s_applied[i] = p.max_speed_deg_s;
+            s_persisted[i] = p.max_speed_deg_s;
+        }
+        s_last_change_us[i] = esp_timer_get_time();
+    }
+
+    for (;;) {
+        int64_t now = esp_timer_get_time();
+
+        if (s_btn1_clicked) {
+            s_btn1_clicked = false;
+            s_sel = (local_sel_t)((s_sel + 1) % SEL_COUNT);
+            show_sel();
+        }
+
+        uint8_t mask = sel_mask(s_sel);
+        int8_t dir = 0;
+        if (s_btn2_held && !s_btn3_held) dir = 1;
+        else if (s_btn3_held && !s_btn2_held) dir = -1;
+
+        if (dir != 0) {
+            motion_controller_jog(mask, dir);
+            s_jog_active = true;
+        } else if (s_jog_active) {
+            motion_controller_stop(mask);
+            s_jog_active = false;
+        }
+
+        pot_update_profile(mask, now);
+
+        vTaskDelayUntil(&last, period);
+    }
+}
+
+esp_err_t local_input_init(void)
 {
     ESP_LOGI(TAG, "Initializing local hardware inputs...");
 
-    // 1. Initialize Potentiometer
     pot_config_t pot_cfg = {
         .unit = HW_POT_ADC_UNIT,
         .channel = HW_POT_ADC_CHANNEL,
         .samples = 8,
     };
-    ESP_RETURN_ON_ERROR(pot_create(&pot_cfg, &s_pot), TAG, "Failed to create pot");
+    ESP_RETURN_ON_ERROR(pot_create(&pot_cfg, &s_pot), TAG, "pot create failed");
 
-    // 2. Initialize Buttons
-    ESP_RETURN_ON_ERROR(app_buttons_init(), TAG, "Failed to init buttons");
+    ESP_RETURN_ON_ERROR(app_buttons_init(), TAG, "buttons init failed");
+    ESP_RETURN_ON_ERROR(app_buttons_register_cb(APP_BTN_1, BUTTON_SINGLE_CLICK, on_btn1_single_click, NULL), TAG, "btn1");
+    ESP_RETURN_ON_ERROR(app_buttons_register_cb(APP_BTN_2, BUTTON_PRESS_DOWN, on_btn2_down, NULL), TAG, "btn2 down");
+    ESP_RETURN_ON_ERROR(app_buttons_register_cb(APP_BTN_2, BUTTON_PRESS_UP, on_btn2_up, NULL), TAG, "btn2 up");
+    ESP_RETURN_ON_ERROR(app_buttons_register_cb(APP_BTN_3, BUTTON_PRESS_DOWN, on_btn3_down, NULL), TAG, "btn3 down");
+    ESP_RETURN_ON_ERROR(app_buttons_register_cb(APP_BTN_3, BUTTON_PRESS_UP, on_btn3_up, NULL), TAG, "btn3 up");
 
-    // 3. Register Callbacks
-    ESP_RETURN_ON_ERROR(app_buttons_register_cb(APP_BTN_1, BUTTON_SINGLE_CLICK, on_btn1_single_click, NULL), TAG, "Btn 1 reg failed");
-    ESP_RETURN_ON_ERROR(app_buttons_register_cb(APP_BTN_2, BUTTON_PRESS_DOWN, on_btn2_down, NULL), TAG, "Btn 2 down reg failed");
-    ESP_RETURN_ON_ERROR(app_buttons_register_cb(APP_BTN_2, BUTTON_PRESS_UP, on_btn2_up, NULL), TAG, "Btn 2 up reg failed");
-    ESP_RETURN_ON_ERROR(app_buttons_register_cb(APP_BTN_3, BUTTON_PRESS_DOWN, on_btn3_down, NULL), TAG, "Btn 3 down reg failed");
-    ESP_RETURN_ON_ERROR(app_buttons_register_cb(APP_BTN_3, BUTTON_PRESS_UP, on_btn3_up, NULL), TAG, "Btn 3 up reg failed");
+    // RGB is cosmetic and shares the RMT peripheral with stepdir.
+    // Never let a missing LED abort the boot.
+    esp_err_t led = rgb_led_init();
+    if (led == ESP_OK) {
+        s_led_ok = true;
+        show_sel();
+    } else {
+        ESP_LOGW(TAG, "RGB LED unavailable (%s) — continuing without it", esp_err_to_name(led));
+    }
 
     ESP_LOGI(TAG, "Local hardware inputs ready.");
     return ESP_OK;
 }
 
-static esp_err_t local_read_state(jog_input_state_t *out_state)
+void local_input_start(void)
 {
-    if (out_state == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    // 1. Read Potentiometer (defaults to 0.0 on error for safety)
-    float pot_val = 0.0f;
-    pot_read(s_pot, &pot_val); // Ignoring return for brevity; pot_read handles internal errors gracefully
-
-    int32_t magnitude = pot_to_speed(pot_val);
-
-    // 2. Determine Direction and Active State
-    // Note: If BOTH are held, it falls through to IDLE (target=0), which is a safe default.
-    if (s_btn2_held && !s_btn3_held) {
-        out_state->target_speed = magnitude;
-        out_state->source_active = true; // Physical input is actively commanding motion
-    } else if (s_btn3_held && !s_btn2_held) {
-        out_state->target_speed = -magnitude;
-        out_state->source_active = true; // Physical input is actively commanding motion
-    } else {
-        out_state->target_speed = 0;
-        out_state->source_active = false; // No physical jog command; Wi-Fi can take over
-    }
-
-    // 3. Handle Profile Cycle (consume the flag atomically)
-    if (s_btn1_clicked) {
-        out_state->profile_cmd = INPUT_PROFILE_CYCLE;
-        s_btn1_clicked = false; // Consume the event
-    } else {
-        out_state->profile_cmd = INPUT_PROFILE_NONE;
-    }
-
-    return ESP_OK;
+    xTaskCreate(local_task, "local_input", 4096, NULL, 5, NULL);
 }
-
-// ============================================================
-// Public Provider Instance
-// ============================================================
-const jog_input_provider_t local_hw_provider = {
-    .name = "Local Hardware (Pot + Buttons)",
-    .init = local_init,
-    .read_state = local_read_state,
-};
