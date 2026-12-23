@@ -1,7 +1,6 @@
 //
-// Created by 99sun on 22-12-2026.
+// motion_controller.c — single motion task, per-motor state machines
 //
-
 #include "motion_controller.h"
 #include "motion_trajectory.h"
 #include "motor_config_service.h"
@@ -19,6 +18,8 @@
 
 static const char *TAG = "motion_ctrl";
 
+#define MOVE_DONE_TOL_STEPS  2   // snap to IDLE within this many steps of target
+
 typedef enum { MODE_IDLE = 0, MODE_JOG, MODE_MOVE, MODE_STOP } mode_t;
 
 typedef struct {
@@ -29,9 +30,10 @@ typedef struct {
     int64_t  zero_offset;
     int64_t  move_target_steps;
     int64_t  last_heartbeat_us;
+    bool     move_decel;          // true once a move has entered its decel phase
 
-    tmc_settings_t      tmc;        // cached for conversions
-    motor_mechanics_t   mechanics;  // cached for conversions
+    tmc_settings_t      tmc;
+    motor_mechanics_t   mechanics;
     float    k;
     float    max_speed_deg_s;
     float    accel_deg_s2;
@@ -81,6 +83,7 @@ static void emergency_action(uint8_t idx)
     s_m[idx].current_vel = 0;
     s_m[idx].target_vel = 0;
     s_m[idx].mode = MODE_IDLE;
+    s_m[idx].move_decel = false;
     apply_hw(idx, 0);
 }
 
@@ -115,24 +118,32 @@ static void tick_motor(uint8_t idx, const motor_config_t *cfg, float dt, int64_t
                 st->target_vel = 0;
             }
             break;
+
         case MODE_MOVE: {
             int64_t remaining = st->move_target_steps - st->position_steps;
             int64_t mag = remaining < 0 ? -remaining : remaining;
             int32_t dir = remaining >= 0 ? 1 : -1;
             int32_t decel_u = (int32_t)(st->decel_deg_s2 * k);
-            if (mag == 0 && st->current_vel == 0) {
-                st->mode = MODE_IDLE; st->target_vel = 0;
+
+            if (mag <= MOVE_DONE_TOL_STEPS) {
+                st->mode = MODE_IDLE; st->target_vel = 0; st->move_decel = false;
+            } else if (st->move_decel && st->current_vel == 0) {
+                // finished decelerating near the target -> done (no re-accel dither)
+                st->mode = MODE_IDLE; st->target_vel = 0; st->move_decel = false;
             } else if (motion_move_should_decel(mag, st->current_vel, decel_u)) {
-                st->target_vel = 0;
+                st->target_vel = 0; st->move_decel = true;
             } else {
-                st->target_vel = dir * max_u;
+                st->target_vel = dir * max_u; st->move_decel = false;
             }
             break;
         }
+
         case MODE_STOP:
             st->target_vel = 0;
+            st->move_decel = false;
             if (st->current_vel == 0) st->mode = MODE_IDLE;
             break;
+
         case MODE_IDLE:
         default:
             st->target_vel = 0;
@@ -189,6 +200,7 @@ esp_err_t motion_controller_jog(uint8_t mask, int8_t direction)
         float k = st->k > 0 ? st->k : 1.0f;
         st->target_vel = (int32_t)(direction * st->max_speed_deg_s * k);
         st->mode = MODE_JOG;
+        st->move_decel = false;
         st->last_heartbeat_us = now;
     }
     UNLOCK();
@@ -203,6 +215,7 @@ esp_err_t motion_controller_set_velocity(uint8_t mask, int32_t speed)
         if (!(mask & (1u << i))) continue;
         s_m[i].target_vel = speed;
         s_m[i].mode = (speed == 0) ? MODE_STOP : MODE_JOG;
+        s_m[i].move_decel = false;
         s_m[i].last_heartbeat_us = 0;
     }
     UNLOCK();
@@ -212,9 +225,16 @@ esp_err_t motion_controller_set_velocity(uint8_t mask, int32_t speed)
 esp_err_t motion_controller_stop(uint8_t mask)
 {
     if (!mask_valid(mask)) return ESP_ERR_INVALID_ARG;
+    ESP_LOGI(TAG, "stop mask=0x%02x", mask);
     LOCK();
-    for (uint8_t i = 0; i < MOTION_MOTOR_COUNT; i++)
-        if (mask & (1u << i)) { s_m[i].mode = MODE_STOP; s_m[i].target_vel = 0; s_m[i].last_heartbeat_us = 0; }
+    for (uint8_t i = 0; i < MOTION_MOTOR_COUNT; i++) {
+        if (!(mask & (1u << i))) continue;
+        s_m[i].mode = MODE_STOP;
+        s_m[i].target_vel = 0;
+        s_m[i].move_decel = false;
+        s_m[i].move_target_steps = s_m[i].position_steps;  // cancel pending move
+        s_m[i].last_heartbeat_us = 0;
+    }
     UNLOCK();
     return ESP_OK;
 }
@@ -222,6 +242,7 @@ esp_err_t motion_controller_stop(uint8_t mask)
 esp_err_t motion_controller_emergency_stop(uint8_t mask)
 {
     if (!mask_valid(mask)) return ESP_ERR_INVALID_ARG;
+    ESP_LOGI(TAG, "emergency_stop mask=0x%02x", mask);
     LOCK();
     for (uint8_t i = 0; i < MOTION_MOTOR_COUNT; i++)
         if (mask & (1u << i)) emergency_action(i);
@@ -232,12 +253,14 @@ esp_err_t motion_controller_emergency_stop(uint8_t mask)
 esp_err_t motion_controller_move_to(uint8_t mask, double angle)
 {
     if (!mask_valid(mask)) return ESP_ERR_INVALID_ARG;
+    ESP_LOGI(TAG, "move_to mask=0x%02x angle=%.2f", mask, angle);
     LOCK();
     for (uint8_t i = 0; i < MOTION_MOTOR_COUNT; i++) {
         if (!(mask & (1u << i))) continue;
         motor_state_t *st = &s_m[i];
         st->move_target_steps = st->zero_offset + motor_output_deg_to_steps(angle, &st->tmc, &st->mechanics);
         st->mode = MODE_MOVE;
+        st->move_decel = false;
         st->last_heartbeat_us = 0;
     }
     UNLOCK();
@@ -247,12 +270,14 @@ esp_err_t motion_controller_move_to(uint8_t mask, double angle)
 esp_err_t motion_controller_move_by(uint8_t mask, double angle)
 {
     if (!mask_valid(mask)) return ESP_ERR_INVALID_ARG;
+    ESP_LOGI(TAG, "move_by mask=0x%02x angle=%.2f", mask, angle);
     LOCK();
     for (uint8_t i = 0; i < MOTION_MOTOR_COUNT; i++) {
         if (!(mask & (1u << i))) continue;
         motor_state_t *st = &s_m[i];
         st->move_target_steps = st->position_steps + motor_output_deg_to_steps(angle, &st->tmc, &st->mechanics);
         st->mode = MODE_MOVE;
+        st->move_decel = false;
         st->last_heartbeat_us = 0;
     }
     UNLOCK();
@@ -267,12 +292,13 @@ esp_err_t motion_controller_set_zero(uint8_t mask)
         if (!(mask & (1u << i))) continue;
         if (s_m[i].mode != MODE_IDLE || s_m[i].current_vel != 0) {
             UNLOCK();
-            return ESP_ERR_INVALID_STATE;
+            return ESP_ERR_INVALID_STATE;   // WS maps to bad_state
         }
     }
     for (uint8_t i = 0; i < MOTION_MOTOR_COUNT; i++)
         if (mask & (1u << i)) s_m[i].zero_offset = s_m[i].position_steps;
     UNLOCK();
+    ESP_LOGI(TAG, "set_zero mask=0x%02x", mask);
     return ESP_OK;
 }
 

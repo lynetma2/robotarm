@@ -19,7 +19,8 @@
 static const char *TAG = "local_input";
 
 #define LOCAL_TASK_RATE_HZ   MOTION_TASK_RATE_HZ
-#define POT_DEADBAND_DEG_S   5.0f
+#define POT_DEADBAND_DEG_S   5.0f          // ignore tiny speed noise
+#define POT_MOVE_DELTA       0.02f         // normalized knob movement to count as "turned"
 #define POT_SETTLE_US        (2500LL * 1000)
 
 typedef enum { SEL_M1 = 0, SEL_M2, SEL_BOTH } local_sel_t;
@@ -37,6 +38,7 @@ static bool s_led_ok = false;
 static float s_applied[2];
 static float s_persisted[2];
 static int64_t s_last_change_us[2];
+static float s_last_pot_f = -1.0f;
 
 static const uint8_t s_sel_color[SEL_COUNT][3] = {
     [SEL_M1]   = { 255, 0, 0 },
@@ -74,16 +76,22 @@ static void pot_update_profile(uint8_t mask, int64_t now)
     if (f < 0) f = 0;
     if (f > 1) f = 1;
 
-    for (uint8_t i = 0; i < 2; i++) {
-        if (!(mask & (1u << i))) continue;
+    // First read just seeds the reference; no write.
+    if (s_last_pot_f < 0.0f) { s_last_pot_f = f; return; }
 
-        motion_limits_deg_t lim;
-        if (motor_config_service_get_limits_deg(i, &lim) != ESP_OK) continue;
-        float lo = lim.min_speed_deg_s, hi = lim.max_speed_deg_s;
-        if (hi < lo) hi = lo;
-        float target = lo + f * (hi - lo);
+    // Only act when the knob actually moved. Otherwise leave the profile alone
+    // so web-UI edits are not clobbered by the physical knob position.
+    bool moved = fabsf_local(f - s_last_pot_f) > POT_MOVE_DELTA;
+    if (moved) {
+        s_last_pot_f = f;
+        for (uint8_t i = 0; i < 2; i++) {
+            if (!(mask & (1u << i))) continue;
+            motion_limits_deg_t lim;
+            if (motor_config_service_get_limits_deg(i, &lim) != ESP_OK) continue;
+            float lo = lim.min_speed_deg_s, hi = lim.max_speed_deg_s;
+            if (hi < lo) hi = lo;
+            float target = lo + f * (hi - lo);
 
-        if (fabsf_local(target - s_applied[i]) > POT_DEADBAND_DEG_S) {
             motion_profile_t p = { .max_speed_deg_s = target };
             config_update_result_t r;
             if (motor_config_service_update_profile(i, PROF_F_MAX_SPEED, &p,
@@ -92,7 +100,11 @@ static void pot_update_profile(uint8_t mask, int64_t now)
                 s_last_change_us[i] = now;
             }
         }
+    }
 
+    // Conservative persist: only after a real movement has settled.
+    for (uint8_t i = 0; i < 2; i++) {
+        if (!(mask & (1u << i))) continue;
         if ((now - s_last_change_us[i]) > POT_SETTLE_US &&
             fabsf_local(s_applied[i] - s_persisted[i]) > POT_DEADBAND_DEG_S) {
             motion_profile_t p = { .max_speed_deg_s = s_applied[i] };
@@ -166,15 +178,10 @@ esp_err_t local_input_init(void)
     ESP_RETURN_ON_ERROR(app_buttons_register_cb(APP_BTN_3, BUTTON_PRESS_DOWN, on_btn3_down, NULL), TAG, "btn3 down");
     ESP_RETURN_ON_ERROR(app_buttons_register_cb(APP_BTN_3, BUTTON_PRESS_UP, on_btn3_up, NULL), TAG, "btn3 up");
 
-    // RGB is cosmetic and shares the RMT peripheral with stepdir.
-    // Never let a missing LED abort the boot.
+    // RGB is cosmetic and shares RMT with stepdir; never abort boot on it.
     esp_err_t led = rgb_led_init();
-    if (led == ESP_OK) {
-        s_led_ok = true;
-        show_sel();
-    } else {
-        ESP_LOGW(TAG, "RGB LED unavailable (%s) — continuing without it", esp_err_to_name(led));
-    }
+    if (led == ESP_OK) { s_led_ok = true; show_sel(); }
+    else ESP_LOGW(TAG, "RGB LED unavailable (%s) — continuing without it", esp_err_to_name(led));
 
     ESP_LOGI(TAG, "Local hardware inputs ready.");
     return ESP_OK;
